@@ -73,8 +73,8 @@ ls -lh "$TAR_LOCAL"
 cleanup() { rm -f "$TAR_LOCAL" "$ENV_PATCH_LOCAL"; }
 trap cleanup EXIT
 
-# Auto-detect direct LAN vs remote Tailscale via mac-mini-1
-if nc -z -w 2 192.168.110.79 22 2>/dev/null; then
+# Auto-detect direct LAN vs remote Tailscale via mac-mini-1 (use real SSH banner check so Clash/Mihomo TUN fake TCP accept never false-positives)
+if ssh-keyscan -T 2 192.168.110.79 2>/dev/null | grep -q "ssh-"; then
   echo "=== [2/4] Direct LAN detected -> uploading tarball & env patch to NAS ($NAS_HOST) ==="
   scp -q -O "${SSH_OPTS[@]}" "$TAR_LOCAL" "$ENV_PATCH_LOCAL" "${NAS_HOST}:/tmp/"
   echo "=== [3/4] Extracting, upserting NAS .env, verifying & recreating quant-api on NAS ==="
