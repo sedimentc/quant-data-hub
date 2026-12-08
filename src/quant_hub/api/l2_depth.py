@@ -469,9 +469,13 @@ def check_orderbook_depth(
 ) -> dict[str, Any]:
     """Fetch (or reuse 15s cached) real L2 orderbooks across the 7 primary venues and compute VWAP slippage."""
     from quant_hub.api.live_radar import (
+        VENUE_META,
         _CACHE_LOCK,
         _FULL_STATE,
         _STATIC_MULT_CACHE,
+        _dominant_quote_px,
+        filter_consistent_perp_venues,
+        filter_consistent_spot_venues,
         get_usdc_usdt_rate,
         normalize_sym,
         resolve_canonical_sym,
@@ -516,23 +520,37 @@ def check_orderbook_depth(
         cs_map = dict(_STATIC_MULT_CACHE.get("mexc_csize") or {})
         proxy_url = get_settings().crypto_proxy_url
 
+        perp_oi_ids = {v["id"] for v in VENUE_META if v.get("hasOi")}
+        kept_p, excl_p = filter_consistent_perp_venues(p_map, perp_oi_ids)
+        excl_p_vids = {x["venue"] for x in excl_p}
+        ref_perp_px = _dominant_quote_px(kept_p) if kept_p else 0.0
+        _, excl_s = filter_consistent_spot_venues(s_map, ref_perp_px=ref_perp_px)
+        excl_s_vids = {x["venue"] for x in excl_s}
+
         tasks: list[tuple[str, str, str]] = []  # (vid, code, market)
         vol_map: dict[tuple[str, str], float] = {}
+        perp_raw: dict[str, Any] = {}
+        spot_raw: dict[str, Any] = {}
         if cat_l in ("perp", "basis"):
             for vid in L2_SUPPORTED_PERP_VENUES:
                 q = p_map.get(vid)
-                if q and not q.get("assetMismatch") and q.get("code"):
-                    tasks.append((vid, str(q["code"]), "perp"))
-                    vol_map[(vid, "perp")] = _f(q.get("vol24hU"))
+                if not q or not q.get("code"):
+                    continue
+                if q.get("assetMismatch") or vid in excl_p_vids:
+                    perp_raw[vid] = {"code": str(q["code"]), "mult": 1.0, "bids": [], "asks": [], "error": "面值/标的已隔离"}
+                    continue
+                tasks.append((vid, str(q["code"]), "perp"))
+                vol_map[(vid, "perp")] = _f(q.get("vol24hU"))
         if cat_l in ("spot", "basis"):
             for vid in L2_SUPPORTED_SPOT_VENUES:
                 q = s_map.get(vid)
-                if q and not q.get("assetMismatch") and q.get("code"):
-                    tasks.append((vid, str(q["code"]), "spot"))
-                    vol_map[(vid, "spot")] = _f(q.get("vol24hU"))
-
-        perp_raw: dict[str, Any] = {}
-        spot_raw: dict[str, Any] = {}
+                if not q or not q.get("code"):
+                    continue
+                if q.get("assetMismatch") or vid in excl_s_vids:
+                    spot_raw[vid] = {"code": str(q["code"]), "mult": 1.0, "bids": [], "asks": [], "error": "面值/标的已隔离"}
+                    continue
+                tasks.append((vid, str(q["code"]), "spot"))
+                vol_map[(vid, "spot")] = _f(q.get("vol24hU"))
 
         if tasks:
             with ThreadPoolExecutor(max_workers=min(7, len(tasks))) as pool:
