@@ -4164,8 +4164,8 @@ def _refresh_radar_once_unlocked() -> None:
         if dex_existing is None and (is_cold_boot or (time.time() - _DEX_CACHE["ts"]) >= 40.0):
             _RADAR_INFLIGHT["_dex_amm"] = _RADAR_FETCH_POOL.submit(_fetch_dex_amm_cached, proxy_url)
 
-    # Fast-lane wait: max 1.35s on normal ticks (8.0s once on initial cold boot) — never stalled 12s by stragglers!
-    wait_budget = 8.0 if is_cold_boot else 1.35
+    # Wait up to 2.6s on normal ticks (8.0s on cold boot) so primary venues align within the same fetch window
+    wait_budget = 8.0 if is_cold_boot else 2.6
     cf_wait(list(primary_futs.keys()), timeout=wait_budget)
 
     results: dict[str, dict[str, Any]] = {}
