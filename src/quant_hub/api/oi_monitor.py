@@ -3726,7 +3726,6 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
         if not force and _DW_BYBIT_CHECKED_AT > 0 and (time.time() - _DW_BYBIT_CHECKED_AT) <= bulk_fresh_window:
             if cached_b is not None:
                 return [dict(x) for x in cached_b]
-            notes["bybit"] = "Bybit 现货未上架（仅永续合约，无现货充提钱包）"
             return []
         by_ccy = resolve_venue_dw_query_ticker("bybit", sym_u, raw_ticker)
         if not by_ccy:
@@ -3749,10 +3748,7 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
                 j = r.json() if r.content else {}
                 if r.status_code == 200 and int(j.get("retCode", -1)) == 0:
                     parsed = _parse_bybit_coin_rows((j.get("result") or {}).get("rows") or [])
-                    b_out = parsed.get(sym_u, [])
-                    if not b_out:
-                        notes["bybit"] = "Bybit 现货未上架（仅永续合约，无现货充提钱包）"
-                    return b_out
+                    return parsed.get(sym_u, [])
                 if cached_b is not None:
                     notes["bybit"] = "Bybit 实时接口受限，已回退最近巡检缓存"
                     return [dict(x) for x in cached_b]
@@ -3784,6 +3780,29 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
         notes["binance"] = "未取得币安钱包目录"
     if "gate" not in notes and is_gate_synthetic_spot(sym_u):
         notes["gate"] = get_gate_synthetic_note(sym_u)
+    route_venues = {str(r.get("venue") or "").lower() for r in rows}
+    perp_map = (st_check.get("perp") or {}).get(sym_u) or {}
+    spot_map = (st_check.get("spot") or {}).get(sym_u) or {}
+    _dw_venue_labels = {
+        "binance": "币安",
+        "okx": "OKX",
+        "bybit": "Bybit",
+        "gate": "Gate",
+        "bitget": "Bitget",
+        "mexc": "MEXC",
+        "kucoin": "KuCoin",
+        "htx": "HTX",
+    }
+    for vid in ("binance", "okx", "bybit", "gate", "bitget", "mexc", "kucoin"):
+        if vid in route_venues or vid in notes or vid in venue_errors:
+            continue
+        v_label = _dw_venue_labels.get(vid, vid.capitalize())
+        if spot_map.get(vid):
+            notes[vid] = f"{v_label} 现货已上架 · 暂未取得按链充提记录"
+        elif perp_map.get(vid):
+            notes[vid] = f"{v_label} 现货未上架（仅永续合约，无现货充提钱包）"
+        else:
+            notes[vid] = f"{v_label} 现货未上架（无充提记录）"
     for row in rows:
         row["chain"] = _dw_chain(row)
     venue_order = {"binance": 0, "okx": 1, "bybit": 2, "gate": 3, "bitget": 4, "mexc": 5, "kucoin": 6, "htx": 7}
