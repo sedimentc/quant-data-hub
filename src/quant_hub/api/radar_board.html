@@ -3016,9 +3016,10 @@
         document.getElementById('t1-head').innerHTML = th;
       }
 
-      const allComputed = state.coins.map(c => computeCoin(c, elapsedSec))
-        .filter(r => r && Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || ((r.signalType === 'anomaly' || r.signalType === 'isolated') && Math.abs(r.rawBps) >= minBps)));
-      const computedBySym = new Map(allComputed.map(r => [r.c.sym, r]));
+      const rawComputed = state.coins.map(c => computeCoin(c, elapsedSec)).filter(Boolean);
+      const rawComputedBySym = new Map(rawComputed.map(r => [r.c.sym, r]));
+      const allComputed = rawComputed
+        .filter(r => Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || ((r.signalType === 'anomaly' || r.signalType === 'isolated') && Math.abs(r.rawBps) >= minBps)));
       const coinMatches = (c, q) => c.sym.toUpperCase().includes(q) || (Array.isArray(c.aliases) && c.aliases.some(a => String(a).toUpperCase().includes(q)));
       const hasCoinMatch = qStr ? allComputed.some(r => coinMatches(r.c, qStr)) : false;
       const rows = allComputed
@@ -3048,10 +3049,10 @@
         const hasValidLock = Array.isArray(state._lockedPageSyms)
           && state._lockedCtxSig === lockCtxSig
           && state._lockedPageSyms.includes(state.expandedSym)
-          && computedBySym.has(state.expandedSym);
+          && rawComputedBySym.has(state.expandedSym);
         if (hasValidLock) {
-          // Keep current page row order & page number stationary while detail drawer is open
-          pageRows = state._lockedPageSyms.map(sym => computedBySym.get(sym)).filter(Boolean);
+          // Keep current page row order & page number stationary while detail drawer is open (even if rawBps dips below minBps)
+          pageRows = state._lockedPageSyms.map(sym => rawComputedBySym.get(sym)).filter(Boolean);
         } else {
           pageRows = paginateItems('t1', rows);
           if (pageRows.some(r => r.c.sym === state.expandedSym)) {
