@@ -346,15 +346,18 @@
       border-spacing: 0;
       font-size: 12.5px;
     }
-    thead th.col-coin { min-inline-size: 186px; }
-    thead th.col-chg { min-inline-size: 76px; }
-    thead th.col-venue { min-inline-size: 90px; }
-    thead th.col-bps { min-inline-size: 86px; }
-    thead th.col-path { min-inline-size: 168px; }
-    thead th.col-net { min-inline-size: 114px; }
-    thead th.col-status { min-inline-size: 138px; }
-    thead th.col-fund { min-inline-size: 96px; }
-    thead th.col-depth { min-inline-size: 102px; }
+    table.fixed-layout-tbl {
+      table-layout: fixed;
+      min-inline-size: 100%;
+    }
+    table.fixed-layout-tbl thead th,
+    table.fixed-layout-tbl tbody tr:not(.detail-expand-tr) > th,
+    table.fixed-layout-tbl tbody tr:not(.detail-expand-tr) > td {
+      box-sizing: border-box;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     thead {
       position: sticky;
       inset-block-start: 0;
@@ -527,12 +530,18 @@
     .meter-track { width: 92px; height: 6px; background: #0f172a; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; }
     .meter-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); border-radius: 999px; }
 
-    @keyframes flashUp { 0% { background-color: rgba(16, 185, 129, 0.28); } 100% { background-color: transparent; } }
-    @keyframes flashDown { 0% { background-color: rgba(239, 68, 68, 0.28); } 100% { background-color: transparent; } }
-    .flash-up { animation: flashUp 0.65s ease-out; }
-    .flash-down { animation: flashDown 0.65s ease-out; }
+    @keyframes flashUpA { 0% { background-color: rgba(16, 185, 129, 0.28); } 100% { background-color: transparent; } }
+    @keyframes flashUpB { 0% { background-color: rgba(16, 185, 129, 0.28); } 100% { background-color: transparent; } }
+    @keyframes flashDownA { 0% { background-color: rgba(239, 68, 68, 0.28); } 100% { background-color: transparent; } }
+    @keyframes flashDownB { 0% { background-color: rgba(239, 68, 68, 0.28); } 100% { background-color: transparent; } }
+    .flash-up, .flash-up-a { animation: flashUpA 0.65s ease-out; }
+    .flash-up-b { animation: flashUpB 0.65s ease-out; }
+    .flash-down, .flash-down-a { animation: flashDownA 0.65s ease-out; }
+    .flash-down-b { animation: flashDownB 0.65s ease-out; }
 
     @container (width < 600px) {
+      .table-wrapper > table.fixed-layout-tbl { table-layout: auto; width: 100% !important; }
+      .table-wrapper > table > colgroup { display: none; }
       .table-wrapper > table,
       .table-wrapper > table > thead,
       .table-wrapper > table > tbody,
@@ -901,8 +910,9 @@
             </div>
 
             <div tabindex="0" role="region" aria-labelledby="t1-caption" class="table-wrapper">
-              <table>
+              <table id="t1-table" class="fixed-layout-tbl">
                 <caption id="t1-caption" class="sr-only">跨所实时价格与最大可吃价差对比表</caption>
+                <colgroup id="t1-colgroup"></colgroup>
                 <thead id="t1-head"></thead>
                 <tbody id="t1-body">
                   <tr><td colspan="13" class="c-muted" style="padding:20px;">正在拉取 12 家交易所真实盘口报价...</td></tr>
@@ -942,8 +952,13 @@
             </div>
 
             <div tabindex="0" role="region" aria-labelledby="t2-caption" class="table-wrapper">
-              <table>
+              <table id="t2-table" class="fixed-layout-tbl" style="width:1420px;">
                 <caption id="t2-caption" class="sr-only">各交易所独立 24h 成交额与持仓量明细表</caption>
+                <colgroup>
+                  <col style="width:38px;"><col style="width:122px;"><col style="width:84px;"><col style="width:78px;">
+                  <col style="width:134px;"><col style="width:152px;"><col style="width:108px;"><col style="width:118px;">
+                  <col style="width:112px;"><col style="width:88px;"><col style="width:92px;"><col style="width:130px;"><col style="width:164px;">
+                </colgroup>
                 <thead>
                   <tr>
                     <th scope="col" class="col-idx">#</th>
@@ -998,8 +1013,13 @@
             </div>
 
             <div tabindex="0" role="region" aria-labelledby="t3-caption" class="table-wrapper">
-              <table>
+              <table id="t3-table" class="fixed-layout-tbl" style="width:1410px;">
                 <caption id="t3-caption" class="sr-only">自定义观察池多维指标汇总表</caption>
+                <colgroup>
+                  <col style="width:38px;"><col style="width:150px;"><col style="width:116px;"><col style="width:146px;">
+                  <col style="width:156px;"><col style="width:188px;"><col style="width:166px;"><col style="width:126px;">
+                  <col style="width:128px;"><col style="width:126px;"><col style="width:70px;">
+                </colgroup>
                 <thead>
                   <tr>
                     <th scope="col" class="col-idx">#</th>
@@ -2722,9 +2742,10 @@
           tag: 'td',
           cls: '',
           label: '最优路径',
-          html: `<span class="tag-chip c-up">买 ${esc(r.buyV.name)}</span>
+          title: `${state.cat === 'spot' ? '买现货' : '开多永续'} ${r.buyV.name} → ${state.cat === 'spot' ? '卖现货' : '开空永续'} ${r.sellV.name}`,
+          html: `<span class="tag-chip c-up">${state.cat === 'spot' ? '买' : '多'} ${esc(r.buyV.name)}</span>
             <span class="c-muted" aria-hidden="true">→</span>
-            <span class="tag-chip c-warn">卖 ${esc(r.sellV.name)}</span>`,
+            <span class="tag-chip c-warn">${state.cat === 'spot' ? '卖' : '空'} ${esc(r.sellV.name)}</span>`,
         },
         {
           tag: 'td',
@@ -2791,17 +2812,17 @@
           el._h = spec.html;
         }
         if (el._baseCls !== spec.cls) {
-          const keepUp = el.classList.contains('flash-up');
-          const keepDn = el.classList.contains('flash-down');
+          const activeFl = ['flash-up', 'flash-up-a', 'flash-up-b', 'flash-down', 'flash-down-a', 'flash-down-b'].filter(c => el.classList.contains(c));
           el.className = spec.cls;
-          if (keepUp) el.classList.add('flash-up');
-          if (keepDn) el.classList.add('flash-down');
+          activeFl.forEach(c => el.classList.add(c));
           el._baseCls = spec.cls;
         }
         if (spec.flash) {
-          el.classList.remove('flash-up', 'flash-down');
-          void el.offsetWidth;
-          el.classList.add(spec.flash);
+          // Alternate keyframes (a <-> b) so price flashes replay smoothly with ZERO synchronous offsetWidth reflow
+          el._fBit = !el._fBit;
+          el.classList.remove('flash-up', 'flash-up-a', 'flash-up-b', 'flash-down', 'flash-down-a', 'flash-down-b');
+          const dir = spec.flash === 'flash-up' ? 'flash-up' : 'flash-down';
+          el.classList.add(el._fBit ? `${dir}-a` : `${dir}-b`);
         }
         const wantTtl = spec.title || '';
         if (el._ttl !== wantTtl) {
@@ -2961,6 +2982,24 @@
       const headSig = `${visVenues.map(v => v.id).join(',')}|${state.cat}|${tgtK}|${modeLbl}`;
       if (state._t1HeadSig !== headSig) {
         state._t1HeadSig = headSig;
+        const colWidths = [
+          38,  // #
+          256, // ★ 币种 + 多链/孤立盘标签
+          84,  // 24h涨跌
+          ...visVenues.map(() => 104), // 各交易所固定等宽列
+          94,  // 可吃毛差
+          196, // 最优路径
+          134, // VIP扣费净利
+          168, // 方式C状态 / 充提
+          108, // 本路径24h净费率
+          116, // 盘口厚度 / 24h量
+        ];
+        const totalTblW = colWidths.reduce((a, b) => a + b, 0);
+        const cgEl = document.getElementById('t1-colgroup');
+        if (cgEl) cgEl.innerHTML = colWidths.map(w => `<col style="width:${w}px;">`).join('');
+        const tblEl = document.getElementById('t1-table');
+        if (tblEl) tblEl.style.width = `${totalTblW}px`;
+
         let th = `<tr>
           <th scope="col" class="col-idx">#</th>
           <th scope="col" class="col-coin">★ 币种 (点行穿透${tgtK}k L2)</th>
