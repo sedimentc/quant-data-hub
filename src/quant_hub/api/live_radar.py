@@ -1315,7 +1315,7 @@ def filter_consistent_perp_venues(
 def filter_consistent_spot_venues(
     smap: dict[str, dict[str, Any]],
     ref_perp_px: float = 0.0,
-    ratio_tol: float = 1.80,
+    ratio_tol: float = 1.55,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """Filter per-exchange spot quotes for one ticker so same-ticker different-asset collisions cannot pair."""
     valid: list[tuple[str, dict[str, Any], float]] = []
@@ -1345,7 +1345,7 @@ def filter_consistent_spot_venues(
                         "price_ratio": round(px / ref_perp_px, 4),
                     }
                 )
-        if kept:
+        if kept or len(valid) == 1:
             return kept, excluded
 
     if len(valid) <= 1:
@@ -4637,6 +4637,7 @@ def get_live_radar_snapshot(extra_syms: list[str] | None = None, mode: str = "sc
         stable_mon = list(_FULL_STATE.get("stable_monitor") or [])
         act_alerts = list(_FULL_STATE.get("active_alerts") or [])
         canon_aliases = dict(_FULL_STATE.get("canon_aliases") or {})
+        tradfi_set = set(_FULL_STATE.get("tradfi_syms") or set())
 
     static_rev_aliases: dict[str, set[str]] = {}
     for src_a, dst_c in CANONICAL_SYMBOL_ALIASES.items():
@@ -4725,6 +4726,7 @@ def get_live_radar_snapshot(extra_syms: list[str] | None = None, mode: str = "sc
         "dw_summary": dw_summary,
         "dw_meta": dw_meta,
         "l2_cache": l2_cache,
+        "tradfi_syms": sorted(s for s in tradfi_set if s in perp_out or s in spot_out),
         "perp": perp_out,
         "spot": spot_out,
     }

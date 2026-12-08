@@ -336,6 +336,52 @@ def _evaluate_raw_books_for_notional(
     perp_eval = _eval_side(perp_books) if perp_books else {}
     spot_eval = _eval_side(spot_books) if spot_books else {}
 
+    # Layer-2 L2 BBO cluster sanity guard: isolate any live L2 book whose unit/valuation scale deviates >1.55x
+    def _isolate_l2_unit_outliers(side_eval: dict[str, Any], ref_px: float = 0.0, ratio_tol: float = 1.55) -> float:
+        items: list[tuple[str, float, float]] = []
+        for vid, d in side_eval.items():
+            if not d.get("ok"):
+                continue
+            b_px = float((d.get("buy") or {}).get("bestPx") or 0.0)
+            s_px = float((d.get("sell") or {}).get("bestPx") or 0.0)
+            mid = (b_px + s_px) * 0.5 if (b_px > 0 and s_px > 0) else (b_px or s_px)
+            if mid > 0:
+                items.append((vid, mid, float(d.get("vol24hU") or 0.0)))
+        if not items:
+            return 0.0
+        if ref_px > 0:
+            kept_mids: list[float] = []
+            for vid, mid, _ in items:
+                if (max(mid, ref_px) / min(mid, ref_px)) > ratio_tol:
+                    side_eval[vid] = {"ok": False, "error": "面值/标的已隔离", "code": side_eval[vid].get("code", "")}
+                else:
+                    kept_mids.append(mid)
+            kept_mids.sort()
+            return kept_mids[len(kept_mids) // 2] if kept_mids else ref_px
+        if len(items) == 1:
+            return items[0][1]
+        items.sort(key=lambda x: x[1])
+        clusters: list[list[tuple[str, float, float]]] = []
+        for it in items:
+            if not clusters or (it[1] / clusters[-1][0][1]) > ratio_tol:
+                clusters.append([it])
+            else:
+                clusters[-1].append(it)
+        if len(clusters) > 1:
+            clusters.sort(key=lambda cl: (len(cl), sum(x[2] for x in cl)), reverse=True)
+            keep_vids = {x[0] for x in clusters[0]}
+            for vid, _, _ in items:
+                if vid not in keep_vids:
+                    side_eval[vid] = {"ok": False, "error": "面值/标的已隔离", "code": side_eval[vid].get("code", "")}
+            mids = sorted(x[1] for x in clusters[0])
+            return mids[len(mids) // 2]
+        mids = sorted(x[1] for x in items)
+        return mids[len(mids) // 2]
+
+    dom_perp_l2_px = _isolate_l2_unit_outliers(perp_eval, ref_px=0.0, ratio_tol=1.55)
+    if spot_eval:
+        _isolate_l2_unit_outliers(spot_eval, ref_px=dom_perp_l2_px, ratio_tol=1.55)
+
     best_pair: dict[str, Any] | None = None
     enabled_set = {
         vid for vid, vcfg in (profile.get("venues") or {}).items()

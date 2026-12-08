@@ -991,6 +991,16 @@ def evaluate_market_alerts(
                     f_a = _quote_funding_8h_pct(valid_p[av])
                     f_bonus_txt = f"；8h顺向费率差 `{f_b - f_a:+.4f}%`" if (f_b is not None and f_a is not None) else ""
                     tgt_u = float(net_info.get("target_notional_u") or 100_000.0)
+                    ref_p_mid = (min_a + max_b) * 0.5
+                    aligned_sp = [
+                        svid for svid, sq in sm.items()
+                        if not sq.get("assetMismatch")
+                        and _f(sq.get("last")) > 0
+                        and 0.75 <= (_f(sq.get("last")) / ref_p_mid) <= 1.33
+                    ]
+                    has_sp_anchor = any(svid in ("binance", "okx", "bybit", "bitget", "mexc") for svid in aligned_sp) or len(aligned_sp) >= 2
+                    iso_prefix = "🟠 [孤立盘·无现货锚] " if not has_sp_anchor else ""
+                    iso_note = "；⚠️ 全网无公开现货锚(各所自编指数)，无费率强制压平机制，仅宜低倍做波段回归" if not has_sp_anchor else ""
                     candidates.append(
                         {
                             "key": akey,
@@ -998,9 +1008,9 @@ def evaluate_market_alerts(
                             "tier": "tier3_major" if is_maj else "tier4_alt",
                             "tier_label": tcfg["label"],
                             "kind": "perp_arb",
-                            "kind_label": "跨所合约套利",
+                            "kind_label": "孤立盘均值回归(无现货锚)" if not has_sp_anchor else "跨所合约套利",
                             "level": lvl,
-                            "headline": f"跨所可吃毛差 +{net_info['gross_bps']:.1f} bps → 扣VIP费净赚 +{net_info['net_bps']:.1f} bps",
+                            "headline": f"{iso_prefix}跨所可吃毛差 +{net_info['gross_bps']:.1f} bps → 扣VIP费净赚 +{net_info['net_bps']:.1f} bps",
                             "path_desc": f"做多 `{VENUE_NAMES.get(av, av)}` Ask1 `{min_a:g}` → 做空 `{VENUE_NAMES.get(bv, bv)}` Bid1 `{max_b:g}`",
                             "gross_bps": net_info["gross_bps"],
                             "fee_bps": net_info["fee_bps"],
@@ -1012,7 +1022,7 @@ def evaluate_market_alerts(
                             "net_profit_10k_u": net_info["net_profit_10k_u"],
                             "net_profit_target_u": net_info["net_profit_target_u"],
                             "sustain_req": sustain_req,
-                            "extra_note": f"按已配 VIP 费率({fee_prof.get('exec_mode','mt').upper()})及目标 `${tgt_u:,.0f}` 测算净赚 `${net_info['net_profit_target_u']:+,.0f}`{f_bonus_txt}",
+                            "extra_note": f"按已配 VIP 费率({fee_prof.get('exec_mode','mt').upper()})及目标 `${tgt_u:,.0f}` 测算净赚 `${net_info['net_profit_target_u']:+,.0f}`{f_bonus_txt}{iso_note}",
                         }
                     )
 

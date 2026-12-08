@@ -376,6 +376,40 @@
       white-space: nowrap;
       vertical-align: middle;
     }
+    .table-wrapper { --idx-col-w: 38px; }
+    @media (max-width: 640px) { .table-wrapper { --idx-col-w: 34px; } }
+    thead th.col-idx, tbody td.col-idx {
+      width: var(--idx-col-w, 38px);
+      min-width: var(--idx-col-w, 38px);
+      max-width: var(--idx-col-w, 38px);
+      box-sizing: border-box;
+      text-align: center;
+      padding-inline: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    thead th.col-idx {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 13;
+      background: #172033;
+      border-right: 1px solid #1e293b;
+    }
+    thead th.col-idx + th {
+      position: sticky;
+      inset-inline-start: var(--idx-col-w, 38px);
+      z-index: 12;
+      border-right: 1px solid var(--border);
+    }
+    tbody td.col-idx {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 5;
+      background: var(--card);
+      border-right: 1px solid #1e293b;
+    }
     tbody th {
       position: sticky;
       inset-inline-start: 0;
@@ -385,6 +419,7 @@
       font-weight: 700;
       border-right: 1px solid #1e293b;
     }
+    tbody td.col-idx + th { inset-inline-start: var(--idx-col-w, 38px); }
     thead th:first-child {
       position: sticky;
       inset-inline-start: 0;
@@ -393,8 +428,8 @@
     }
     tbody tr:hover th, tbody tr:hover td { background: #172235; }
     tbody tr.expanded-row th, tbody tr.expanded-row td { background: #162338; }
-    tbody tr.focused-watch-row th { border-left: 3px solid var(--accent); background: #16253b; }
-    tbody tr.focused-watch-row td { background: #16253b; }
+    tbody tr.focused-watch-row > :first-child { border-left: 3px solid var(--accent); }
+    tbody tr.focused-watch-row th, tbody tr.focused-watch-row td { background: #16253b; }
 
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .c-up { color: #34d399; }
@@ -481,6 +516,11 @@
     .badge-iso {
       display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600;
       background: rgba(249, 115, 22, 0.15); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.42);
+    }
+    .tag-iso {
+      display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px;
+      font-size: 10px; font-weight: 700; color: #fdba74; background: rgba(249, 115, 22, 0.14);
+      border: 1px solid rgba(249, 115, 22, 0.4); vertical-align: middle;
     }
 
     /* Watchlist 52W Meter */
@@ -606,6 +646,8 @@
     .vip-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     .vip-table th, .vip-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     .vip-table th { background: #131d31; color: var(--muted); font-weight: 600; font-size: 11.5px; }
+    .vip-table th.col-idx, .vip-table td.col-idx { position: static; width: 34px; min-width: 34px; max-width: 34px; text-align: center; border-right: 1px solid var(--border); }
+    .vip-table td.col-idx { background: transparent; }
     .vip-table tr:last-child td { border-bottom: none; }
     .vip-inp {
       width: 78px; padding: 5px 7px; border-radius: 5px; border: 1px solid #334155;
@@ -647,6 +689,8 @@
     .dw-matrix-tbl th, .dw-matrix-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     .dw-matrix-tbl thead th { background: #131d31; color: var(--muted); font-weight: 600; font-size: 11px; position: static; }
     .dw-matrix-tbl tbody th { background: #0e1729; position: static; white-space: nowrap; }
+    .dw-matrix-tbl th.col-idx, .dw-matrix-tbl td.col-idx { position: static; width: 32px; min-width: 32px; max-width: 32px; text-align: center; border-right: 1px solid var(--border); }
+    .dw-matrix-tbl td.col-idx { background: #0e1729; }
     .dw-matrix-tbl tr:last-child th, .dw-matrix-tbl tr:last-child td { border-bottom: none; }
     .dw-cell-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
     .dw-chip {
@@ -814,6 +858,7 @@
                   <button type="button" class="pill-btn-xs active" data-sig-filter="all">全部</button>
                   <button type="button" class="pill-btn-xs" data-sig-filter="exec">🟢 仅可执行</button>
                   <button type="button" class="pill-btn-xs" data-sig-filter="anomaly">⚡ 仅异动/逼空</button>
+                  <button type="button" class="pill-btn-xs" data-sig-filter="isolated" title="筛选全网无公开链上现货锚定的 Pre-IPO / 股指 / 大宗孤立合约">🟠 孤立盘(无现货)</button>
                 </div>
 
                 <button id="open-vip-fee" type="button" class="btn" style="border-color:#38bdf8;color:#7dd3fc;">
@@ -833,7 +878,7 @@
                 <caption id="t1-caption" class="sr-only">跨所实时价格与最大可吃价差对比表</caption>
                 <thead id="t1-head"></thead>
                 <tbody id="t1-body">
-                  <tr><td colspan="12" class="c-muted" style="padding:20px;">正在拉取 12 家交易所真实盘口报价...</td></tr>
+                  <tr><td colspan="13" class="c-muted" style="padding:20px;">正在拉取 12 家交易所真实盘口报价...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -874,6 +919,7 @@
                 <caption id="t2-caption" class="sr-only">各交易所独立 24h 成交额与持仓量明细表</caption>
                 <thead>
                   <tr>
+                    <th scope="col" class="col-idx">#</th>
                     <th scope="col">交易所 / 链上平台</th>
                     <th scope="col">币种</th>
                     <th scope="col">类型</th>
@@ -889,7 +935,7 @@
                   </tr>
                 </thead>
                 <tbody id="t2-body">
-                  <tr><td colspan="12" class="c-muted" style="padding:20px;">正在加载各交易所实时持仓与成交明细...</td></tr>
+                  <tr><td colspan="13" class="c-muted" style="padding:20px;">正在加载各交易所实时持仓与成交明细...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -929,6 +975,7 @@
                 <caption id="t3-caption" class="sr-only">自定义观察池多维指标汇总表</caption>
                 <thead>
                   <tr>
+                    <th scope="col" class="col-idx">#</th>
                     <th scope="col">观察池币种 (点击设为焦点)</th>
                     <th scope="col" class="num">全网公允价 (VWAP)</th>
                     <th scope="col" class="num">24h / 7d / 30d 涨跌</th>
@@ -942,7 +989,7 @@
                   </tr>
                 </thead>
                 <tbody id="t3-body">
-                  <tr><td colspan="10" class="c-muted" style="padding:18px;">正在从 NAS 数据湖与实时盘口合成观察池指标...</td></tr>
+                  <tr><td colspan="11" class="c-muted" style="padding:18px;">正在从 NAS 数据湖与实时盘口合成观察池指标...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -973,6 +1020,7 @@
         <table class="vip-table">
           <thead>
             <tr>
+              <th scope="col" class="col-idx">#</th>
               <th scope="col" style="width:46px;">启用</th>
               <th scope="col">主力交易所</th>
               <th scope="col">合约 Maker</th>
@@ -991,6 +1039,7 @@
           <table class="vip-table">
             <thead>
               <tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:46px;">启用</th>
                 <th scope="col">扩展交易所</th>
                 <th scope="col">合约 Maker</th>
@@ -1143,6 +1192,7 @@
       cat: 'perp',
       poolMode: 'scan',
       signalFilter: 'all',
+      tradfiSyms: new Set(),
       spreadMode: 'exec',
       t2VenueFilter: 'ALL',
       visibleVenues: new Set(PRIMARY_VENUE_IDS),
@@ -1405,6 +1455,7 @@
       state.dwSummary = data.dw_summary || {};
       state.dwMeta = data.dw_meta || {};
       state.l2Cache = data.l2_cache || {};
+      state.tradfiSyms = new Set(Array.isArray(data.tradfi_syms) ? data.tradfi_syms : []);
       if (Array.isArray(data.watchlist) && data.watchlist.length) {
         state.watchlist = data.watchlist;
         localStorage.setItem('qdh_watchlist', JSON.stringify(state.watchlist));
@@ -1920,6 +1971,31 @@
       return { status: 'blocked', chains: [], reason: `链不匹配(${vName(buyId)}可提:${bOpen} vs ${vName(sellId)}可充:${sOpen})` };
     }
 
+    const PRIMARY_CEX_SPOT_ANCHORS = new Set(['binance', 'okx', 'bybit', 'bitget', 'mexc']);
+
+    function hasGenuineSpotAnchor(sym, perpRefPx) {
+      if (state.tradfiSyms && state.tradfiSyms.has(sym)) return false;
+      const smap = state.spot?.[sym] || {};
+      const sEntries = Object.entries(smap);
+      if (!sEntries.length) return false;
+      const alignedVids = [];
+      for (const [vid, sq] of sEntries) {
+        if (!sq || sq.assetMismatch) continue;
+        const spx = fxAdj(Number(sq.last || 0), vid, false);
+        if (!(spx > 0)) continue;
+        if (perpRefPx > 0) {
+          const ratio = spx / perpRefPx;
+          if (ratio < 0.75 || ratio > 1.33) continue;
+        }
+        alignedVids.push(vid);
+      }
+      if (!alignedVids.length) return false;
+      if (alignedVids.some(vid => PRIMARY_CEX_SPOT_ANCHORS.has(vid))) return true;
+      if (alignedVids.length >= 2) return true;
+      const chainCnt = Number(state.dwSummary?.[sym]?._meta?.chainCount || 0);
+      return chainCnt > 0;
+    }
+
     function hasAnyDwBlock(sym, vids) {
       const sMap = state.dwSummary?.[sym];
       if (!sMap) return '';
@@ -2084,8 +2160,8 @@
         return `<button type="button" class="dw-chip" data-radar-dw-idx="${idx}" title="${esc(tip)}">${alphaTag}${netTag}<span>充${shortFlag(r.deposit_open, false)}</span><span>提${shortFlag(r.withdraw_open, r.withdraw_delayed)}</span><span class="dw-ico" aria-hidden="true">ⓘ</span></button>`;
       };
 
-      const theadHtml = `<tr><th scope="col">交易所</th>${columns.map(c => `<th scope="col">${esc(c)}</th>`).join('')}<th scope="col">钱包/上架说明</th></tr>`;
-      const tbodyHtml = [...venueSet].map(v => {
+      const theadHtml = `<tr><th scope="col" class="col-idx">#</th><th scope="col">交易所</th>${columns.map(c => `<th scope="col">${esc(c)}</th>`).join('')}<th scope="col">钱包/上架说明</th></tr>`;
+      const tbodyHtml = [...venueSet].map((v, idx) => {
         const vNote = status.venue_notes?.[v] || (routes.some(r => r.venue === v) ? '' : '现货未上架(仅合约或未收录)');
         const dot = `<span style="color:${RADAR_VENUE_COLORS[v] || '#94a3b8'};">●</span> `;
         const cells = columns.map(c => {
@@ -2094,7 +2170,7 @@
           const multi = matching.length > 1;
           return `<td><div class="dw-cell-wrap">${matching.map(r => makeChip(r, multi || (r.network && r.network.toUpperCase() !== c.toUpperCase() && !r.network.toUpperCase().includes(c.toUpperCase()) && !['BEP20','ERC20','TRC20'].includes(r.network.toUpperCase())))).join('')}</div></td>`;
         }).join('');
-        return `<tr><th scope="row">${dot}${esc(vLabels[v] || v)}</th>${cells}<td class="c-muted" style="font-size:11.5px;">${esc(vNote)}</td></tr>`;
+        return `<tr><td class="col-idx">${idx + 1}</td><th scope="row">${dot}${esc(vLabels[v] || v)}</th>${cells}<td class="c-muted" style="font-size:11.5px;">${esc(vNote)}</td></tr>`;
       }).join('');
 
       const multiTip = columns.length >= 2
@@ -2347,7 +2423,7 @@
       }
 
       // Mode C: Deposit/Withdraw check + Squeeze/Anomaly classification
-      let dwResult = null, signalType = 'ref', signalLabel = '参考', anomalyReason = '';
+      let dwResult = null, signalType = 'ref', signalLabel = '参考', anomalyReason = '', isIsolatedNoSpot = false;
       if (isSpotCat && !isReferenceOnly) {
         dwResult = evalDwTransfer(c.sym, buyV.id, sellV.id);
         if (dwResult.status === 'blocked') {
@@ -2368,15 +2444,17 @@
           signalLabel = '🟡 充提待核';
         }
       } else if (!isSpotCat && !isReferenceOnly) {
-        const hasGlobalSpot = Object.keys(state.spot[c.sym] || {}).length > 0;
+        const perpRefPx = (buyPx > 0 && sellPx > 0) ? ((buyPx + sellPx) * 0.5) : (buyPx || sellPx || 0);
+        const hasGlobalSpot = !useSpotFallback && hasGenuineSpotAnchor(c.sym, perpRefPx);
         const dwBlk = hasGlobalSpot ? hasAnyDwBlock(c.sym, [buyV.id, sellV.id]) : null;
         const idxDevBuy = (buyQ.indexPx > 0) ? Math.abs(buyQ.last - buyQ.indexPx) / buyQ.indexPx * 100 : 0;
         const idxDevSell = (sellQ.indexPx > 0) ? Math.abs(sellQ.last - sellQ.indexPx) / sellQ.indexPx * 100 : 0;
         const maxIdxDev = Math.max(idxDevBuy, idxDevSell);
-        if (!hasGlobalSpot) {
-          signalType = minLegVolU >= 1000000 ? 'ref' : 'anomaly';
+        if (!useSpotFallback && !hasGlobalSpot) {
+          isIsolatedNoSpot = true;
+          signalType = 'isolated';
           signalLabel = '🟠 孤立盘(无现货锚)';
-          anomalyReason = '全网无公开现货锚定（各所自编指数/Pre-IPO估值盘），无资金费率强制收敛锚，仅可低倍做波段均值回归，注意核对各所单张估值口径与下架强平条款';
+          anomalyReason = '全网无公开链上现货锚定（各所自编指数 / Pre-IPO / 股指大宗孤立盘），无资金费率强制收敛机制；仅宜 1x–2x 低倍做均值回归，务必核对单张估值口径与提前下架清算规则';
         } else if (dwBlk) {
           signalType = 'anomaly';
           signalLabel = `⚡ 逼空信号 (${dwBlk})`;
@@ -2401,7 +2479,7 @@
       }
       return {
         c, isBasis: false, basisDir: null, isReferenceOnly, useSpotFallback,
-        signalType, signalLabel, anomalyReason, dwResult,
+        signalType, signalLabel, anomalyReason, dwResult, isIsolatedNoSpot,
         isL2, l2FillU, l2Full, l2ImpactStr,
         qMap, excludedIds,
         chg: chgCnt ? (chgSum / chgCnt) : 0,
@@ -2457,6 +2535,15 @@
       }).filter(Boolean).join('');
 
       const bp = detail.best_pair;
+      const pRefMap = state.perp?.[sym] || {};
+      const pRefVals = Object.values(pRefMap).filter(q => q && !q.assetMismatch && q.last > 0).map(q => Number(q.last)).sort((a, b) => a - b);
+      const pMed = pRefVals.length ? pRefVals[Math.floor(pRefVals.length / 2)] : 0;
+      const showIsoWarn = cat !== 'spot' && pRefVals.length > 0 && !hasGenuineSpotAnchor(sym, pMed);
+      const isoWarnHtml = showIsoWarn
+        ? `<div style="margin-top:6px;padding:5px 8px;border-radius:6px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.35);color:#fdba74;font-size:11.5px;">
+            🟠 <b>孤立盘风险提示</b>：该标的无公开链上现货锚定（各所采用自家盘内均价/自编估值指数），资金费率不会自动压平跨所价差；仅适合 1x–2x 低倍波段均值回归，建仓前请核对两所单张面值公式与提前下架清算条款（异构面值所已自动从下方 L2 路径中剔除）。
+          </div>`
+        : '';
       const summaryLine = bp
         ? `<div class="mono" style="margin-top:6px;font-size:11.5px;color:#cbd5e1;">
             L2 最优实测: <b>${esc(bp.buyVenue || bp.venue || '')} → ${esc(bp.sellVenue || bp.venue || '')}</b>
@@ -2467,10 +2554,10 @@
           </div>`
         : '';
 
-      return `<div class="l2-strip">${header}${summaryLine}<div class="l2-grid">${cards || '<span class="c-muted">暂无可用 L2 深度</span>'}</div></div>`;
+      return `<div class="l2-strip">${header}${isoWarnHtml}${summaryLine}<div class="l2-grid">${cards || '<span class="c-muted">暂无可用 L2 深度</span>'}</div></div>`;
     }
 
-    function buildT1RowCells(r, visVenues, wlSet, tgtK, modeLbl) {
+    function buildT1RowCells(r, visVenues, wlSet, tgtK, modeLbl, rowSeq) {
       const isExp = state.expandedSym === r.c.sym;
       const starred = wlSet.has(r.c.sym);
       const chgCls = r.chg >= 0 ? 'c-up' : 'c-down';
@@ -2479,8 +2566,11 @@
       const netCls = (hasNet && r.netBps > 0) ? 'c-up' : 'c-muted';
       const b1000 = r.c.mult1000 ? `<span class="tag-1000">1000x</span>` : '';
       const bSpot = r.c.isStable ? `<span class="tag-1000" style="color:#38bdf8;border-color:rgba(56,189,248,0.4);">稳定币</span>` : '';
+      const bIso = r.isIsolatedNoSpot
+        ? `<span class="tag-iso" title="全网无公开链上现货锚定（各所自编指数 / Pre-IPO / 股指大宗孤立盘），无资金费率强制收敛机制">孤立盘</span>`
+        : '';
       const dwSymMeta = state.dwSummary?.[r.c.sym]?._meta;
-      const bChain = (dwSymMeta && dwSymMeta.chains && dwSymMeta.chains.length)
+      const bChain = (!r.isIsolatedNoSpot && dwSymMeta && dwSymMeta.chains && dwSymMeta.chains.length)
         ? (dwSymMeta.multiChain
           ? `<span class="tag-chain" title="多链资产 (${esc(dwSymMeta.chains.join(', '))})，跨所充提需核对同链">${dwSymMeta.chainCount}链:${esc(dwSymMeta.chains.slice(0, 2).join('/'))}${dwSymMeta.chainCount > 2 ? '+' : ''}</span>`
           : `<span class="tag-chain" style="opacity:0.75;">${esc(dwSymMeta.chains[0])}</span>`)
@@ -2490,12 +2580,18 @@
 
       const cells = [
         {
+          tag: 'td',
+          cls: 'col-idx',
+          label: '序号',
+          html: String(rowSeq),
+        },
+        {
           tag: 'th',
           scope: 'row',
           cls: '',
           html: `<button type="button" class="btn-star ${starred ? 'starred' : ''}" data-star-sym="${safeSym}" aria-label="${starred ? '移出观察池' : '加入观察池'}">${starred ? '★' : '☆'}</button>
             <span class="c-muted" aria-hidden="true" style="display:inline-block;width:12px;">${isExp ? '▾' : '▸'}</span>
-            <span>${safeSym}</span><span class="c-muted" style="font-weight:400;">/USDT</span>${b1000}${bSpot}${bChain}`,
+            <span>${safeSym}</span><span class="c-muted" style="font-weight:400;">/USDT</span>${b1000}${bSpot}${bIso}${bChain}`,
         },
         {
           tag: 'td',
@@ -2620,8 +2716,8 @@
       return cells;
     }
 
-    function patchT1MainRowDom(trEl, r, visVenues, wlSet, tgtK, modeLbl) {
-      const cells = buildT1RowCells(r, visVenues, wlSet, tgtK, modeLbl);
+    function patchT1MainRowDom(trEl, r, visVenues, wlSet, tgtK, modeLbl, rowSeq) {
+      const cells = buildT1RowCells(r, visVenues, wlSet, tgtK, modeLbl, rowSeq);
       const wantRowCls = state.expandedSym === r.c.sym ? 'expanded-row' : '';
       if (trEl.className !== wantRowCls) trEl.className = wantRowCls;
 
@@ -2826,6 +2922,7 @@
       if (state._t1HeadSig !== headSig) {
         state._t1HeadSig = headSig;
         let th = `<tr>
+          <th scope="col" class="col-idx">#</th>
           <th scope="col" class="col-coin">★ 币种 (点行穿透${tgtK}k L2)</th>
           <th scope="col" class="num col-chg">24h涨跌</th>`;
         visVenues.forEach(v => { th += `<th scope="col" class="num col-venue">${esc(v.name)}${USDC_QUOTE_VENUES.has(v.id) ? '<small class="c-muted">*</small>' : ''}</th>`; });
@@ -2841,7 +2938,7 @@
       }
 
       const allComputed = state.coins.map(c => computeCoin(c, elapsedSec))
-        .filter(r => r && Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || (r.signalType === 'anomaly' && Math.abs(r.rawBps) >= minBps)));
+        .filter(r => r && Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || ((r.signalType === 'anomaly' || r.signalType === 'isolated') && Math.abs(r.rawBps) >= minBps)));
       const computedBySym = new Map(allComputed.map(r => [r.c.sym, r]));
       const coinMatches = (c, q) => c.sym.toUpperCase().includes(q) || (Array.isArray(c.aliases) && c.aliases.some(a => String(a).toUpperCase().includes(q)));
       const hasCoinMatch = qStr ? allComputed.some(r => coinMatches(r.c, qStr)) : false;
@@ -2849,6 +2946,7 @@
         .filter(r => {
           if (state.signalFilter === 'exec' && r.signalType !== 'exec') return false;
           if (state.signalFilter === 'anomaly' && r.signalType !== 'anomaly') return false;
+          if (state.signalFilter === 'isolated' && r.signalType !== 'isolated') return false;
           if (!qStr) return true;
           if (hasCoinMatch) return coinMatches(r.c, qStr);
           const buyName = (r.buyV?.name || '').toUpperCase();
@@ -2856,7 +2954,7 @@
           return buyName.includes(qStr) || sellName.includes(qStr);
         })
         .sort((a, b) => {
-          const prio = x => x.signalType === 'exec' ? 0 : (x.signalType === 'anomaly' ? 1 : 2);
+          const prio = x => x.signalType === 'exec' ? 0 : (x.signalType === 'anomaly' ? 1 : (x.signalType === 'isolated' ? 2 : 3));
           if (prio(a) !== prio(b)) return prio(a) - prio(b);
           const aScore = Number.isFinite(a.netBps) ? a.netBps : Math.abs(a.rawBps) - 1000;
           const bScore = Number.isFinite(b.netBps) ? b.netBps : Math.abs(b.rawBps) - 1000;
@@ -2891,7 +2989,8 @@
       }
 
       const tbody = document.getElementById('t1-body');
-      const colSpan = 8 + visVenues.length;
+      const colSpan = 9 + visVenues.length;
+      const t1Offset = (Math.max(1, state.pager.t1.page) - 1) * state.pager.t1.size;
       if (!pageRows.length) {
         state._t1StructSig = '__EMPTY__';
         tbody.innerHTML = `<tr><td colspan="${colSpan}" class="c-muted" style="padding:18px;">当前筛选下暂无命中标的 — 可切回「全部」分层、放宽价差过滤或用右上角搜索框按需加载全市场币种。</td></tr>`;
@@ -2899,7 +2998,7 @@
       }
 
       const prevExpanded = state._lastRenderedExpandedSym || null;
-      const structSig = `${headSig}|${pageRows.map(r => r.c.sym).join(',')}|exp:${state.expandedSym || ''}`;
+      const structSig = `${headSig}|${t1Offset}|${pageRows.map(r => r.c.sym).join(',')}|exp:${state.expandedSym || ''}`;
       if (state._t1StructSig !== structSig) {
         // Reconcile <tr> elements in place (preserving existing <tr data-row-sym> & <tr data-detail-for> nodes if still present!)
         const existingMain = new Map();
@@ -2910,7 +3009,7 @@
         });
 
         const desiredNodes = [];
-        pageRows.forEach(r => {
+        pageRows.forEach((r, idx) => {
           const sym = r.c.sym;
           let mainTr = existingMain.get(sym);
           if (!mainTr) {
@@ -2918,7 +3017,7 @@
             mainTr.dataset.rowSym = sym;
             mainTr.style.cursor = 'pointer';
           }
-          patchT1MainRowDom(mainTr, r, visVenues, wlSet, tgtK, modeLbl);
+          patchT1MainRowDom(mainTr, r, visVenues, wlSet, tgtK, modeLbl, t1Offset + idx + 1);
           desiredNodes.push(mainTr);
 
           if (state.expandedSym === sym) {
@@ -2957,7 +3056,7 @@
           renderTable1(0);
           return;
         }
-        patchT1MainRowDom(cursor, r, visVenues, wlSet, tgtK, modeLbl);
+        patchT1MainRowDom(cursor, r, visVenues, wlSet, tgtK, modeLbl, t1Offset + i + 1);
         cursor = cursor.nextElementSibling;
         if (state.expandedSym === r.c.sym) {
           if (!cursor || cursor.dataset.detailFor !== r.c.sym) {
@@ -3025,17 +3124,19 @@
 
       updateTabBadge('t2', flat.length);
       const pageRows = paginateItems('t2', flat);
+      const t2Offset = (Math.max(1, state.pager.t2.page) - 1) * state.pager.t2.size;
 
       if (!pageRows.length) {
-        document.getElementById('t2-body').innerHTML = `<tr><td colspan="12" class="c-muted" style="padding:18px;">暂无匹配行情记录 — 请调整搜索关键词、交易所筛选或取消勾选「仅看焦点币」</td></tr>`;
+        document.getElementById('t2-body').innerHTML = `<tr><td colspan="13" class="c-muted" style="padding:18px;">暂无匹配行情记录 — 请调整搜索关键词、交易所筛选或取消勾选「仅看焦点币」</td></tr>`;
         return;
       }
 
-      document.getElementById('t2-body').innerHTML = pageRows.map(({ c, v, q, oiPct, turnover }) => {
+      document.getElementById('t2-body').innerHTML = pageRows.map(({ c, v, q, oiPct, turnover }, idx) => {
         const is1000 = q.code.startsWith('1000') || (q.code.startsWith('k') && q.code[1] === q.code[1].toUpperCase());
         const mult = is1000 ? 1000 : 1;
         const rawDec = is1000 ? Math.max(4, c.dec - 3) : c.dec;
         return `<tr>
+          <td class="col-idx" data-label="序号">${t2Offset + idx + 1}</td>
           <th scope="row">${esc(v.name)}</th>
           <td class="mono" style="font-weight:700;" data-label="币种">${esc(c.sym)}</td>
           <td class="c-muted" data-label="类型">${esc(v.kind)}</td>
@@ -3076,16 +3177,17 @@
 
       updateTabBadge('t3', rows.length);
       const pageRows = paginateItems('t3', rows);
+      const t3Offset = (Math.max(1, state.pager.t3.page) - 1) * state.pager.t3.size;
 
       if (!pageRows.length) {
         const emptyMsg = allRows.length
           ? `未找到匹配 "${esc(qStr)}" 的观察池币种 — 请清空搜索词或通过顶部搜索框加入新币种`
           : '观察池为空 — 请在顶部搜索框或点击表一币种左侧 ☆ 加入观察池';
-        document.getElementById('t3-body').innerHTML = `<tr><td colspan="10" class="c-muted" style="padding:18px;">${emptyMsg}</td></tr>`;
+        document.getElementById('t3-body').innerHTML = `<tr><td colspan="11" class="c-muted" style="padding:18px;">${emptyMsg}</td></tr>`;
         return;
       }
 
-      document.getElementById('t3-body').innerHTML = pageRows.map(r => {
+      document.getElementById('t3-body').innerHTML = pageRows.map((r, idx) => {
         const focused = state.focusSym === r.sym;
         const rkTxt = r.rank ? `<span class="tag-chip c-muted" style="margin-left:5px;">#${r.rank}</span>` : '';
         const pos = Number.isFinite(r.pos_52w_pct) ? Math.max(0, Math.min(100, r.pos_52w_pct)) : 0;
@@ -3106,6 +3208,7 @@
         const l2Cnt = (r.crash_l2_venues || []).length;
 
         return `<tr data-focus-watch="${esc(r.sym)}" class="${focused ? 'focused-watch-row' : ''}" style="cursor:pointer;">
+          <td class="col-idx" data-label="序号">${t3Offset + idx + 1}</td>
           <th scope="row">
             <span class="c-accent" aria-hidden="true">${focused ? '● ' : ''}</span>
             <span>${esc(r.sym)}</span>${rkTxt}
@@ -3562,7 +3665,7 @@
     };
 
     function renderVipRows(profile) {
-      const makeRow = (vid) => {
+      const makeRow = (vid, idx) => {
         const vMeta = state.venues.find(x => x.id === vid) || DEFAULT_VENUES.find(x => x.id === vid) || { id: vid, name: vid };
         const vf = profile.venues?.[vid] || DEFAULT_FEE_PROFILE.venues[vid] || { perp_maker: 2, perp_taker: 5, spot_maker: 8, spot_taker: 10, enabled: false };
         const perpOnly = PERP_ONLY_VENUES.has(vid);
@@ -3570,6 +3673,7 @@
           ? `<span class="c-muted">—</span>`
           : `<input class="vip-inp" type="text" inputmode="decimal" name="${esc(vid)}__${esc(field)}" data-vip-vid="${esc(vid)}" data-vip-field="${esc(field)}" value="${Number(val).toFixed(2).replace(/\.00$/, '.0')}" aria-label="${esc(vMeta.name)} ${esc(field)} bps" />`;
         return `<tr>
+          <td class="col-idx">${idx + 1}</td>
           <td><input class="vip-chk" type="checkbox" data-vip-en="${esc(vid)}" ${vf.enabled ? 'checked' : ''} aria-label="启用 ${esc(vMeta.name)}" /></td>
           <td><strong>${esc(vMeta.name)}</strong> <small class="c-muted">${esc(vMeta.kind || '')}</small></td>
           <td>${inp('perp_maker', vf.perp_maker, false)}</td>

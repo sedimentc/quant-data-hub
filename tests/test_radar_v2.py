@@ -104,7 +104,36 @@ def test_l2_vwap_penetration_math() -> None:
     assert res_thin["fullFill"] is False
     assert 34_900.0 <= res_thin["filledU"] <= 35_100.0
     assert 34.5 <= res_thin["fillPct"] <= 35.5
-    print("[PASS] test_l2_vwap_penetration_math")
+
+    # Layer-2 L2 unit mismatch isolation (e.g. OPENAI: Binance @ 1173, Bitget @ 1194, OKX @ 117.5 1/10th unit, Gate Spot IOU @ 726)
+    from quant_hub.api.fee_profile import load_fee_profile
+    from quant_hub.api.l2_depth import _evaluate_raw_books_for_notional
+    from quant_hub.api.live_radar import filter_consistent_spot_venues
+
+    kept_sp, excl_sp = filter_consistent_spot_venues({"gate": {"code": "OPENAI_USDT", "last": 726.7}}, ref_perp_px=1174.0)
+    assert kept_sp == {} and len(excl_sp) == 1 and excl_sp[0]["venue"] == "gate", (kept_sp, excl_sp)
+
+    raw_openai = {
+        "sym": "OPENAI",
+        "fetched_at_ms": 1796730000000,
+        "usdc_usdt_rate": 1.0,
+        "perp_raw": {
+            "binance": {"code": "OPENAIUSDT", "mult": 1.0, "bids": [(1173.0, 50.0)], "asks": [(1173.5, 50.0)], "error": ""},
+            "bitget": {"code": "OPENAIUSDT", "mult": 1.0, "bids": [(1194.2, 50.0)], "asks": [(1194.8, 50.0)], "error": ""},
+            "okx": {"code": "OPENAI-USDT-SWAP", "mult": 1.0, "bids": [(117.5, 200.0)], "asks": [(117.6, 200.0)], "error": ""},
+        },
+        "spot_raw": {
+            "gate": {"code": "OPENAI_USDT", "mult": 1.0, "bids": [(720.0, 40.0)], "asks": [(722.0, 40.0)], "error": ""},
+        },
+        "vol_map": {("binance", "perp"): 26_000_000.0, ("bitget", "perp"): 16_000_000.0, ("okx", "perp"): 1_700_000.0},
+    }
+    eval_res = _evaluate_raw_books_for_notional(raw_openai, 10_000.0, "perp", load_fee_profile())
+    assert eval_res["perp"]["okx"]["ok"] is False and "隔离" in eval_res["perp"]["okx"]["error"], eval_res["perp"]["okx"]
+    assert eval_res["spot"]["gate"]["ok"] is False and "隔离" in eval_res["spot"]["gate"]["error"], eval_res["spot"]["gate"]
+    bp = eval_res["best_pair"]
+    assert bp and bp["buyVenue"] == "binance" and bp["sellVenue"] == "bitget", bp
+    assert 150.0 <= bp["grossBps"] <= 200.0, bp
+    print("[PASS] test_l2_vwap_penetration_math (+ assetMismatch L2 isolation)")
 
 
 def test_bybit_dw_hook_and_transfer_matcher() -> None:
