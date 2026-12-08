@@ -9,8 +9,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MAC_MINI="${MAC_MINI_SSH_HOST:-user@mac-mini-host}"
-NAS_HOST="${NAS_SSH_HOST:-user@nas-host}"
+MAC_MINI="${MAC_MINI_SSH_HOST:-liu3@100.108.78.8}"
+NAS_HOST="${NAS_SSH_HOST:-pfg@192.168.110.79}"
 NAS_SRC="/volume2/docker/quant-data-hub/src"
 SSH_OPTS=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=8)
 
@@ -46,23 +46,73 @@ python3 -m py_compile \
   src/quant_hub/api/server.py
 
 TAR_LOCAL="/tmp/quant_oi_deploy_$(date +%Y%m%d_%H%M%S).tar.gz"
+ENV_PATCH_LOCAL="/tmp/quant_oi_env_patch_$(date +%Y%m%d_%H%M%S).env"
+umask 077
 tar -czf "$TAR_LOCAL" "${FILES[@]}"
+python3 - "$REPO_ROOT/.env" "$ENV_PATCH_LOCAL" <<'PYENV'
+import pathlib, sys
+src_p, dst_p = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+allowed = {"BYBIT_API_KEY", "BYBIT_API_SECRET", "OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE"}
+lines = []
+if src_p.exists():
+    for raw in src_p.read_text(encoding="utf-8").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k in allowed and v:
+            lines.append(f"{k}={v}")
+dst_p.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+print("Prepared NAS env patch keys:", [ln.split("=", 1)[0] for ln in lines])
+PYENV
 TAR_NAME="$(basename "$TAR_LOCAL")"
+ENV_PATCH_NAME="$(basename "$ENV_PATCH_LOCAL")"
 ls -lh "$TAR_LOCAL"
 
-cleanup() { rm -f "$TAR_LOCAL"; }
+cleanup() { rm -f "$TAR_LOCAL" "$ENV_PATCH_LOCAL"; }
 trap cleanup EXIT
 
 # Auto-detect direct LAN vs remote Tailscale via mac-mini-1
 if nc -z -w 2 192.168.110.79 22 2>/dev/null; then
-  echo "=== [2/4] Direct LAN detected -> uploading to NAS ($NAS_HOST) ==="
-  scp -q -O "${SSH_OPTS[@]}" "$TAR_LOCAL" "${NAS_HOST}:/tmp/${TAR_NAME}"
-  echo "=== [3/4] Extracting, verifying & restarting quant-api on NAS ==="
-  ssh "${SSH_OPTS[@]}" "$NAS_HOST" bash -s -- "$TAR_NAME" <<'REMOTE_NAS'
+  echo "=== [2/4] Direct LAN detected -> uploading tarball & env patch to NAS ($NAS_HOST) ==="
+  scp -q -O "${SSH_OPTS[@]}" "$TAR_LOCAL" "$ENV_PATCH_LOCAL" "${NAS_HOST}:/tmp/"
+  echo "=== [3/4] Extracting, upserting NAS .env, verifying & recreating quant-api on NAS ==="
+  ssh "${SSH_OPTS[@]}" "$NAS_HOST" bash -s -- "$TAR_NAME" "$ENV_PATCH_NAME" <<'REMOTE_NAS'
 set -euo pipefail
 TAR_NAME="$1"
-tar -xzf "/tmp/${TAR_NAME}" -C /volume2/docker/quant-data-hub/
-rm -f "/tmp/${TAR_NAME}"
+ENV_PATCH_NAME="$2"
+HUB_DIR="/volume2/docker/quant-data-hub"
+tar -xzf "/tmp/${TAR_NAME}" -C "$HUB_DIR/"
+python3 - "/tmp/${ENV_PATCH_NAME}" "${HUB_DIR}/.env" <<'PYMERGE'
+import os, pathlib, shutil, sys, time
+patch_p, env_p = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+updates = dict(l.split("=", 1) for l in patch_p.read_text(encoding="utf-8").splitlines() if "=" in l)
+if updates and env_p.exists():
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    bak_p = pathlib.Path(f"{env_p}.bak_{ts}")
+    shutil.copy2(env_p, bak_p)
+    os.chmod(bak_p, 0o600)
+    cur = env_p.read_text(encoding="utf-8").splitlines()
+    out, seen = [], set()
+    for ln in cur:
+        s = ln.strip()
+        k = s.split("=", 1)[0].strip() if ("=" in s and not s.startswith("#")) else ""
+        if k in updates:
+            out.append(f"{k}={updates[k]}")
+            seen.add(k)
+        else:
+            out.append(ln)
+    for k, v in updates.items():
+        if k not in seen:
+            out.append(f"{k}={v}")
+    tmp_p = pathlib.Path(f"{env_p}.tmp_{ts}")
+    tmp_p.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.chmod(tmp_p, 0o600)
+    os.replace(tmp_p, env_p)
+    print("NAS .env keys synced:", sorted(updates.keys()))
+PYMERGE
+rm -f "/tmp/${TAR_NAME}" "/tmp/${ENV_PATCH_NAME}"
 DCMD="docker"; docker info >/dev/null 2>&1 || DCMD="sudo docker"
 $DCMD exec quant-api python -m py_compile \
   /app/src/quant_hub/config.py \
@@ -76,14 +126,18 @@ $DCMD exec quant-api python -m py_compile \
   /app/src/quant_hub/api/alert_engine.py \
   /app/src/quant_hub/api/oi_monitor.py \
   /app/src/quant_hub/api/server.py
-$DCMD restart quant-api quant-daily-scheduler
+if $DCMD compose version >/dev/null 2>&1; then
+  $DCMD compose -f "${HUB_DIR}/docker/docker-compose.nas.yml" up -d --no-deps quant-api daily-scheduler
+else
+  $DCMD restart quant-api quant-daily-scheduler
+fi
 REMOTE_NAS
 else
   echo "=== [2/4] Remote network detected -> uploading via mac-mini-1 ($MAC_MINI) to NAS ($NAS_HOST) ==="
   echo "  -> Step 2a: Enter mac-mini-1 (liu3) password once to upload tarball:"
-  scp -q "${SSH_OPTS[@]}" "$TAR_LOCAL" "${MAC_MINI}:/tmp/${TAR_NAME}"
+  scp -q "${SSH_OPTS[@]}" "$TAR_LOCAL" "$ENV_PATCH_LOCAL" "${MAC_MINI}:/tmp/"
   echo "  -> Step 2b: Forwarding from mac-mini-1 to NAS (enter liu3 then NAS pfg password):"
-  ssh -t "${SSH_OPTS[@]}" "$MAC_MINI" "scp -q -O -o PreferredAuthentications=password -o PubkeyAuthentication=no /tmp/${TAR_NAME} ${NAS_HOST}:/tmp/${TAR_NAME} && rm -f /tmp/${TAR_NAME} && ssh -t -o PreferredAuthentications=password -o PubkeyAuthentication=no ${NAS_HOST} 'tar -xzf /tmp/${TAR_NAME} -C /volume2/docker/quant-data-hub/ && rm -f /tmp/${TAR_NAME} && (DCMD=docker; docker info >/dev/null 2>&1 || DCMD=\"sudo docker\"; \$DCMD exec quant-api python -m py_compile /app/src/quant_hub/api/oi_monitor.py /app/src/quant_hub/api/server.py /app/src/quant_hub/collectors/oi_anomaly_collector.py && \$DCMD restart quant-api quant-daily-scheduler)'"
+  ssh -t "${SSH_OPTS[@]}" "$MAC_MINI" "scp -q -O -o PreferredAuthentications=password -o PubkeyAuthentication=no /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} ${NAS_HOST}:/tmp/ && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && ssh -t -o PreferredAuthentications=password -o PubkeyAuthentication=no ${NAS_HOST} 'HUB_DIR=/volume2/docker/quant-data-hub && tar -xzf /tmp/${TAR_NAME} -C \$HUB_DIR/ && python3 -c \"import os,pathlib,shutil,time; p=pathlib.Path(\\\"/tmp/${ENV_PATCH_NAME}\\\"); e=pathlib.Path(\\\"\$HUB_DIR/.env\\\"); u=dict(l.split(\\\"=\\\",1) for l in p.read_text().splitlines() if \\\"=\\\" in l); ts=time.strftime(\\\"%Y%m%d_%H%M%S\\\"); shutil.copy2(e,f\\\"{e}.bak_{ts}\\\") if (u and e.exists()) else None; cur=e.read_text().splitlines() if e.exists() else []; seen=set(); out=[(f\\\"{l.split(chr(61),1)[0].strip()}={u[l.split(chr(61),1)[0].strip()]}\\\" if (chr(61) in l and not l.strip().startswith(chr(35)) and l.split(chr(61),1)[0].strip() in u and not seen.add(l.split(chr(61),1)[0].strip())) else l) for l in cur]+[f\\\"{k}={v}\\\" for k,v in u.items() if k not in seen]; t=pathlib.Path(f\\\"{e}.tmp_{ts}\\\"); t.write_text(chr(10).join(out)+chr(10)) if u else None; os.chmod(t,0o600) if u else None; os.replace(t,e) if u else None\" && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && (DCMD=docker; docker info >/dev/null 2>&1 || DCMD=\"sudo docker\"; \$DCMD exec quant-api python -m py_compile /app/src/quant_hub/config.py /app/src/quant_hub/collectors/oi_anomaly_collector.py /app/src/quant_hub/api/fee_profile.py /app/src/quant_hub/api/l2_depth.py /app/src/quant_hub/api/live_radar.py /app/src/quant_hub/api/alert_engine.py /app/src/quant_hub/api/oi_monitor.py /app/src/quant_hub/api/server.py && (\$DCMD compose -f \$HUB_DIR/docker/docker-compose.nas.yml up -d --no-deps quant-api daily-scheduler || \$DCMD restart quant-api quant-daily-scheduler))'"
 fi
 
 echo "=== [4/4] Verifying live NAS /oi-monitor & /v1/oi/overview ==="

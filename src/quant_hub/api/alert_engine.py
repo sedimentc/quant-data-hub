@@ -177,6 +177,7 @@ _FEISHU_WEBHOOK_RE = re.compile(r"^https://open\.feishu\.cn/open-apis/bot/v2/hoo
 _PUSH_QUEUE: Any = None
 _PUSH_WORKER_STARTED = False
 _INFLIGHT_PUSH_KEYS: dict[str, float] = {}     # {alert_key: monotonic_enqueued} prevents double-queue without burning 20m cooldown
+_FAIL_BACKOFF_UNTIL: dict[str, float] = {}     # {alert_key: monotonic_retry_after} prevents 1-3s webhook storm on failed/disabled bot
 _LAST_PUSH_STATUS: dict[str, Any] = {"ts_ms": 0, "ok": None, "detail": "", "alert_key": ""}
 
 
@@ -280,15 +281,19 @@ def _enqueue_feishu_push(alert_key: str, level: str, card: dict[str, Any], cfg: 
                                 "alert_key": ak,
                             })
                             if ok:
+                                _FAIL_BACKOFF_UNTIL.pop(ak, None)
                                 _SENT_HISTORY[ak] = (now_ep, lvl)
                                 snap = dict(_SENT_HISTORY)
                             else:
+                                err_s = str(msg or "")
+                                backoff_s = 300.0 if any(c in err_s for c in ("code_19007", "code_19001", "code_9499")) else 60.0
+                                _FAIL_BACKOFF_UNTIL[ak] = time.monotonic() + backoff_s
                                 snap = None
                         if ok and snap is not None:
                             _save_sent_history_snapshot(snap)
                             logger.info("Sent Feishu alert %s (%s): %s", ak, msg, lbl)
                         else:
-                            logger.warning("Feishu alert %s failed (cooldown not consumed): %s", ak, msg)
+                            logger.warning("Feishu alert %s failed (cooldown not consumed, retry backoff %.0fs): %s", ak, backoff_s, msg)
                     except Exception as exc:
                         with _STATE_LOCK:
                             try:
@@ -496,6 +501,8 @@ def save_alert_config(updates: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError(f"未知 oi_anomaly 字段: {ok_k}")
 
         _write_json_atomic(_cfg_path(), cur)
+    with _STATE_LOCK:
+        _FAIL_BACKOFF_UNTIL.clear()
     if not cur.get("enabled", True) or not (cur.get("oi_anomaly") or {}).get("enabled", True):
         _clear_oi_alert_runtime_state()
     return public_alert_config()
@@ -1136,6 +1143,8 @@ def evaluate_market_alerts(
             active_out.append(c)
 
             if c["confirmed"] and not in_warmup and cfg.get("enabled", True):
+                if now_mono < _FAIL_BACKOFF_UNTIL.get(k, 0.0):
+                    continue
                 inflight_t = _INFLIGHT_PUSH_KEYS.get(k, 0.0)
                 if inflight_t and (now_mono - inflight_t) < 45.0:
                     continue
@@ -1388,6 +1397,8 @@ def evaluate_oi_anomaly_alerts(overview_rows: list[dict[str, Any]]) -> list[dict
             active_out.append(c)
 
             if c["confirmed"] and not in_warmup and cfg.get("enabled", True):
+                if now_mono < _FAIL_BACKOFF_UNTIL.get(k, 0.0):
+                    continue
                 inflight_t = _INFLIGHT_PUSH_KEYS.get(k, 0.0)
                 if inflight_t and (now_mono - inflight_t) < 45.0:
                     continue
