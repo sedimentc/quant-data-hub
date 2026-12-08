@@ -11,6 +11,10 @@ def _load_env() -> None:
     env_path = os.getenv("QUANT_ENV_FILE")
     if env_path and Path(env_path).exists():
         load_dotenv(env_path, override=False)
+        return
+    repo_env = Path(__file__).resolve().parents[2] / ".env"
+    if repo_env.exists():
+        load_dotenv(repo_env, override=False)
     else:
         load_dotenv(override=False)
 

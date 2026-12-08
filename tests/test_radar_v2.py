@@ -110,11 +110,19 @@ def test_l2_vwap_penetration_math() -> None:
 def test_bybit_dw_hook_and_transfer_matcher() -> None:
     from quant_hub.api import oi_monitor as om
 
-    # Unconfigured by default
-    os.environ.pop("BYBIT_API_KEY", None)
-    os.environ.pop("BYBIT_API_SECRET", None)
-    assert om._bybit_dw_status_flag() == "unconfigured"
-    assert om._bybit_signed_headers("") is None
+    # Unconfigured when env vars absent (patch get_settings to no-op so local .env is not re-loaded)
+    with patch("quant_hub.api.oi_monitor.get_settings", return_value=None), patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("BYBIT_API_KEY", None)
+        os.environ.pop("BYBIT_API_SECRET", None)
+        assert om._bybit_dw_status_flag() == "unconfigured"
+        assert om._bybit_signed_headers("") is None
+
+    # Live Bybit chain code normalization checks (ARBI vs ARBINOVA, ZKV2 vs ZKSYNC Lite, CAVAX)
+    assert om._dw_chain({"venue": "bybit", "network": "ARBI"}) == "Arbitrum"
+    assert om._dw_chain({"venue": "bybit", "network": "ARBINOVA"}) == "Arbitrum Nova"
+    assert om._dw_chain({"venue": "bybit", "network": "CAVAX"}) == "Avalanche C"
+    assert om._dw_chain({"venue": "bybit", "network": "ZKV2"}) == "zkSync Era"
+    assert om._dw_chain({"venue": "bybit", "network": "ZKSYNC"}) == "zkSync Lite"
 
     # Configured via env vars -> HMAC-SHA256 headers generated properly
     with patch.dict(os.environ, {"BYBIT_API_KEY": "test_k", "BYBIT_API_SECRET": "test_s"}):
@@ -267,7 +275,7 @@ def test_fastapi_endpoints_and_playwright_ui() -> None:
         )
 
     # 1) FastAPI TestClient & standalone auth checks
-    with patch.dict(os.environ, {"OI_STANDALONE_BOARD": "1", "QUANT_API_KEY": "oim_test_secret_123", "OKX_API_KEY": "k", "OKX_API_SECRET": "s", "OKX_API_PASSPHRASE": "p"}):
+    with patch("quant_hub.api.oi_monitor._bybit_dw_status_flag", return_value="unconfigured"), patch.dict(os.environ, {"OI_STANDALONE_BOARD": "1", "QUANT_API_KEY": "oim_test_secret_123", "OKX_API_KEY": "k", "OKX_API_SECRET": "s", "OKX_API_PASSPHRASE": "p"}):
         client = TestClient(server.app, client=("127.0.0.1", 50000))
         ext_hdr = {"X-Forwarded-For": "203.0.113.10"}
 

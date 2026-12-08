@@ -2228,8 +2228,8 @@ _DW_CHAIN_ALIASES: dict[str, tuple[str, ...]] = {
     "Ethereum": ("ERC20", "ETHEREUM", "ETH", "ETH_ERC20"),
     "Tron": ("TRC20", "TRON", "TRX", "TRX_TRC20"),
     "Solana": ("SOLANA", "SOL", "SPL"),
-    "Arbitrum": ("ARBITRUM", "ARB", "ARBITRUM ONE", "ARBITRUMONE", "ARBEVM"),
-    "Arbitrum Nova": ("ARBNOVA", "ARBITRUM NOVA"),
+    "Arbitrum": ("ARBITRUM", "ARB", "ARBI", "ARBITRUM ONE", "ARBITRUMONE", "ARBEVM"),
+    "Arbitrum Nova": ("ARBNOVA", "ARBINOVA", "ARBITRUM NOVA"),
     "Optimism": ("OPTIMISM", "OP", "OP MAINNET", "OPETH"),
     "Base": ("BASE", "BASEERC20", "BASEEVM", "BASE MAINNET"),
     "Polygon": ("POLYGON", "POLYGON POS", "MATIC", "POL"),
@@ -2241,6 +2241,7 @@ _DW_CHAIN_ALIASES: dict[str, tuple[str, ...]] = {
         "AVAX",
         "AVALANCHE",
         "AVAXC",
+        "CAVAX",
         "AVAX-C",
         "AVAX_C",
         "C-CHAIN",
@@ -2260,7 +2261,8 @@ _DW_CHAIN_ALIASES: dict[str, tuple[str, ...]] = {
         "AVALANCHE X-CHAIN",
         "AVALANCHE X CHAIN",
     ),
-    "zkSync Era": ("ZKSYNC", "ZKSYNC ERA", "ZKSYNCERA", "ZKSERA", "ZKS20"),
+    "zkSync Era": ("ZKSYNC", "ZKV2", "ZKSYNC ERA", "ZKSYNCERA", "ZKSERA", "ZKS20"),
+    "zkSync Lite": ("ZKSYNC LITE", "ZKSYNCLITE"),
     "Linea": ("LINEA", "LINEAETH"),
     "Scroll": ("SCROLL", "SCROLLETH"),
     "Starknet": ("STARKNET", "STRK", "STRKETH"),
@@ -2362,6 +2364,8 @@ def _dw_chain(row: dict[str, Any]) -> str:
     primary = name.partition("(")[0].partition("[")[0].strip()
     if row["venue"] == "gate" and primary == "GRAM":
         return "TON"
+    if row["venue"] == "bybit" and primary == "ZKSYNC":
+        return "zkSync Lite"
     if primary == "ASSET HUB":
         if "KUSAMA" in name or "STATEMINE" in name:
             return "Kusama Asset Hub"
@@ -2404,7 +2408,7 @@ _CHAIN_ID_TO_DW_CANON: dict[str, str] = {
     "near": "Near",
     "celo": "Celo",
 }
-_DW_CONTRACT_REPORTING_VENUES = frozenset({"binance", "okx", "gate", "bitget", "kucoin", "htx"})
+_DW_CONTRACT_REPORTING_VENUES = frozenset({"binance", "okx", "bybit", "gate", "bitget", "kucoin", "htx"})
 _DW_IGNORED_NATIVE_CHAINS = frozenset({"UNKNOWN", "OTHER", "INTERNAL", "MAIN", "NONE", ""})
 
 
@@ -2723,6 +2727,7 @@ def _parse_okx_currency_rows(items: list[dict[str, Any]]) -> dict[str, list[dict
 
 def _bybit_dw_credentials() -> tuple[str, str] | None:
     """Read optional read-only Bybit V5 API credentials strictly from environment variables."""
+    get_settings()
     key = (os.getenv("BYBIT_API_KEY") or "").strip()
     secret = (os.getenv("BYBIT_API_SECRET") or "").strip()
     if key and secret:
@@ -2731,6 +2736,7 @@ def _bybit_dw_credentials() -> tuple[str, str] | None:
 
 
 def _bybit_dw_status_flag() -> str:
+    get_settings()
     key = (os.getenv("BYBIT_API_KEY") or "").strip()
     secret = (os.getenv("BYBIT_API_SECRET") or "").strip()
     if key and secret:
