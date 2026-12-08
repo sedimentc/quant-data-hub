@@ -1369,8 +1369,12 @@
         const rate = Number.isFinite(state.usdcUsdtRate) ? state.usdcUsdtRate.toFixed(4) : '1.0000';
         const dm = state.dwMeta || {};
         const cov = Array.isArray(dm.covered_venues) ? dm.covered_venues.length : 0;
-        const byNote = dm.bybit_status === 'active' ? '5所全通' : 'Bybit待配Key';
-        fxEl.textContent = `USDC/USDT ${rate} · 充提 ${cov}/5 CEX (${byNote})`;
+        const okxOk = dm.okx_status === 'active';
+        const byOk = dm.bybit_status === 'active';
+        const keyNote = (okxOk && byOk)
+          ? '5所全通'
+          : (!okxOk && byOk ? 'OKX待配只读Key' : (okxOk && !byOk ? 'Bybit待配Key' : 'OKX/Bybit待配Key'));
+        fxEl.textContent = `USDC/USDT ${rate} · 充提 ${cov}/5 CEX (${keyNote})`;
       }
     }
 
@@ -2136,8 +2140,7 @@
       }
       const routes = status.routes || [];
       _radarDwRouteLookup = routes;
-      const venueSet = new Set(['binance', 'bybit', 'bitget', 'mexc', 'gate', 'kucoin']);
-      if ((status.watcher || {}).okx_status === 'active') venueSet.add('okx');
+      const venueSet = new Set(['binance', 'okx', 'bybit', 'bitget', 'mexc', 'gate', 'kucoin']);
       const vLabels = { binance: 'Binance', okx: 'OKX', bybit: 'Bybit', bitget: 'Bitget', mexc: 'MEXC', gate: 'Gate', kucoin: 'KuCoin', htx: 'HTX' };
       routes.forEach(r => { venueSet.add(r.venue); vLabels[r.venue] = r.venue_name || vLabels[r.venue] || r.venue; });
       const columns = [...new Set(routes.map(r => r.chain || r.network))].sort((a, b) => a.localeCompare(b));

@@ -2650,6 +2650,40 @@ def _parse_htx_currency(item: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+_OKX_PUBLIC_SPOT_CACHE: dict[str, Any] = {"ts": 0.0, "bases": set()}
+
+
+def _get_okx_public_spot_bases(proxy_url: str | None = None, allow_network: bool = True) -> set[str]:
+    """Fetch & cache OKX public SPOT base currencies (100% public, no API key needed) to distinguish perp-only coins."""
+    now = time.time()
+    cached = _OKX_PUBLIC_SPOT_CACHE.get("bases") or set()
+    if cached and (now - float(_OKX_PUBLIC_SPOT_CACHE.get("ts") or 0.0)) < 600.0:
+        return cached
+    if not allow_network:
+        return cached
+    eff_proxy = proxy_url if proxy_url is not None else get_settings().crypto_proxy_url
+    try:
+        with _make_client(eff_proxy, timeout=5.0) as c:
+            r = c.get("https://www.okx.com/api/v5/public/instruments?instType=SPOT")
+            if r.status_code == 200:
+                j = r.json() or {}
+                arr = j.get("data") or []
+                if isinstance(arr, list) and arr:
+                    bases = {
+                        normalize_sym(str(it.get("baseCcy") or ""))
+                        for it in arr
+                        if isinstance(it, dict) and it.get("baseCcy")
+                    }
+                    bases.discard("")
+                    if bases:
+                        _OKX_PUBLIC_SPOT_CACHE["bases"] = bases
+                        _OKX_PUBLIC_SPOT_CACHE["ts"] = now
+                        return bases
+    except Exception:
+        pass
+    return cached
+
+
 def _okx_dw_credentials() -> tuple[str, str, str] | None:
     """Read optional read-only OKX V5 API credentials strictly from environment variables."""
     key = (os.getenv("OKX_API_KEY") or "").strip()
@@ -3094,6 +3128,9 @@ def refresh_dw_bulk_cache(blocking: bool = False) -> None:
                         _DW_OKX_LAST_ERR = type(exc).__name__
                         logger.warning("OKX bulk DW error: %s", exc)
                     gc.collect()
+                else:
+                    # Even without OKX_API_KEY, keep OKX's 500 public SPOT tickers cached so perp-only coins report not_listed accurately
+                    _get_okx_public_spot_bases(proxy_url, allow_network=True)
 
                 # 9. Bybit Currencies (optional read-only V5 API key from env)
                 bybit_hdrs = _bybit_signed_headers("")
@@ -3257,6 +3294,7 @@ def get_radar_dw_summary(
         "total_cex": len(primary_5),
     }
 
+    okx_public_spot = _get_okx_public_spot_bases(allow_network=False) if okx_flag != "active" else set()
     summary: dict[str, dict[str, Any]] = {}
     for sym in syms:
         s_map = bulk.get(sym) or {}
@@ -3268,7 +3306,10 @@ def get_radar_dw_summary(
                 per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
                 continue
             if vid == "okx" and okx_flag != "active":
-                per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
+                if okx_public_spot and sym not in okx_public_spot:
+                    per_v[vid] = {"status": "not_listed", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
+                else:
+                    per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
                 continue
             v_rows = s_map.get(vid) or []
             if not v_rows:
@@ -3619,20 +3660,30 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
 
     def _f_okx() -> list[dict[str, Any]]:
         okx_st = _okx_dw_status_flag()
-        if okx_st == "missing_passphrase":
-            notes["okx"] = "OKX 只读 API Key 已写入，待补填 OKX_API_PASSPHRASE 后自动启用按链充提状态"
-            return []
+        has_okx_perp = bool(((st_check.get("perp") or {}).get(sym_u) or {}).get("okx"))
+        okx_ccy = resolve_venue_dw_query_ticker("okx", sym_u, raw_ticker)
         if okx_st != "active":
+            okx_sp_bases = _get_okx_public_spot_bases(proxy_url, allow_network=True)
+            ccy_u = normalize_sym(okx_ccy) if okx_ccy else ""
+            if okx_sp_bases and (sym_u not in okx_sp_bases) and (not ccy_u or ccy_u not in okx_sp_bases):
+                notes["okx"] = "OKX 现货未上架（仅永续合约，无现货充提钱包）" if has_okx_perp else "OKX 现货未上架"
+                return []
+            if okx_st == "missing_passphrase":
+                notes["okx"] = "OKX 现货已上架 · 只读 API Key 已写入，补填 OKX_API_PASSPHRASE 后自动启用按链充提状态"
+            else:
+                notes["okx"] = "OKX 现货已上架 · 按链充提开关需只读 API Key（配置 OKX_API_KEY / SECRET / PASSPHRASE 后自动启用）"
             return []
         cached_o = bulk_sym_map.get("okx")
         if not force and _DW_OKX_CHECKED_AT > 0 and (time.time() - _DW_OKX_CHECKED_AT) <= bulk_fresh_window:
-            return [dict(x) for x in cached_o] if cached_o is not None else []
-        okx_ccy = resolve_venue_dw_query_ticker("okx", sym_u, raw_ticker)
+            if cached_o is not None:
+                return [dict(x) for x in cached_o]
+            notes["okx"] = "OKX 现货未上架（仅永续合约，无现货充提钱包）" if has_okx_perp else "OKX 现货未上架"
+            return []
         if not okx_ccy:
             return []
         if not okx_ccy.isascii():
             has_okx_market = bool(
-                ((st_check.get("perp") or {}).get(sym_u) or {}).get("okx")
+                has_okx_perp
                 or ((st_check.get("spot") or {}).get(sym_u) or {}).get("okx")
             )
             if not has_okx_market:
@@ -3648,7 +3699,10 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
                 j = r.json() if r.content else {}
                 if r.status_code == 200 and str(j.get("code") or "") == "0":
                     parsed = _parse_okx_currency_rows(j.get("data") or [])
-                    return parsed.get(sym_u, [])
+                    o_out = parsed.get(sym_u, [])
+                    if not o_out:
+                        notes["okx"] = "OKX 现货未上架（仅永续合约，无现货充提钱包）" if has_okx_perp else "OKX 现货未上架"
+                    return o_out
                 if cached_o is not None:
                     notes["okx"] = "OKX 实时接口受限，已回退最近巡检缓存"
                     return [dict(x) for x in cached_o]
