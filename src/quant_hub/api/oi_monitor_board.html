@@ -274,7 +274,9 @@
     #oi-main-table tbody th { white-space: normal; min-width: 122px; max-width: 165px; }
     #oi-main-table td.ov-wrap { white-space: normal; }
     .compact-quote-table { table-layout: fixed; min-inline-size: 980px; }
-    .compact-quote-table th, .compact-quote-table td { overflow: hidden; text-overflow: ellipsis; }
+    .compact-quote-table tbody th { white-space: normal; overflow-wrap: break-word; padding: 7px 8px; }
+    .compact-quote-table tbody td { white-space: normal; overflow-wrap: break-word; padding: 7px 8px; }
+    .compact-quote-table .oi-method { display: block; white-space: normal; line-height: 1.32; }
     #view-detail .table-wrapper { scrollbar-gutter: stable; }
     @media (max-width: 720px) { .compact-quote-table { table-layout: auto; min-inline-size: 760px; } }
     .ov-tags { display: flex; flex-wrap: wrap; gap: 2px 3px; margin-top: 2px; }
@@ -303,6 +305,7 @@
     .badge.warn { background: var(--warn-soft); border-color: rgba(245, 158, 11, 0.5); color: #fde68a; }
     .badge.accent { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .badge.up { background: var(--up-soft); border-color: rgba(16, 185, 129, 0.45); color: #6ee7b7; }
+    .badge.chain-multi { background: rgba(99, 102, 241, 0.16); border-color: rgba(129, 140, 248, 0.48); color: #c7d2fe; }
 
     /* Ratio bar & stacked venue OI bar */
     .ratio-wrap { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 64px; }
@@ -1587,11 +1590,17 @@
         const aliasTip = (r.merged_aliases && r.merged_aliases.length)
           ? `已自动合并跨所代码: ${r.merged_aliases.join(', ')}`
           : '';
+        const rChains = Array.isArray(r.chains) ? r.chains : [];
+        const isMultiChain = !!r.is_multi_chain || rChains.length >= 2;
+        const multiChainTip = isMultiChain
+          ? `多链资产（${rChains.join(' / ')}）：跨所充提与流通量核对请注意区分链与合约地址`
+          : '';
         tr.innerHTML = `
           <td class="col-idx" data-label="序号">${rowSeq}</td>
           <th scope="row" data-value="${esc(r.sym)}">
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;">
               <span style="font-size:13px;color:#f8fafc;" title="${esc(aliasTip || r.name)}">${esc(r.sym)}</span>
+              ${isMultiChain ? `<span class="badge chain-multi" style="font-size:9.5px;padding:0 4px;" title="${esc(multiChainTip)}">多链·${rChains.length}</span>` : ''}
               ${r.has_supply_override ? '<span class="badge up" title="已手工修正有效流通量">已修</span>' : ''}
               ${r.is_high_freq ? '<span class="badge warn">1m</span>' : ''}
               ${r.asset_identity_conflict ? '<span class="badge warn" title="检测到跨所同名资产身份冲突，已暂停跨所流通率与充提告警">身份待核</span>' : ''}
@@ -3013,6 +3022,12 @@
       $('btn-save-supply').disabled = false;
       $('btn-reset-supply').disabled = false;
       const bdg = [];
+      const dtChains = Array.isArray(d.chains) && d.chains.length
+        ? d.chains
+        : [...new Set(((d.dw_status || {}).routes || []).map(x => x.chain || x.network).filter(Boolean))];
+      if (dtChains.length >= 2 && !d.asset_identity_conflict && !(d.is_stock_rwa && !d.is_transferable_rwa)) {
+        bdg.push(`<span class="badge chain-multi" title="该币种在多条区块链发行或开放充提：${esc(dtChains.join(' / '))}；跨所充提与流通量核对请认准同链同合约">⛓️ 多链（${dtChains.length}链：${esc(dtChains.slice(0, 4).join(' / '))}${dtChains.length > 4 ? '…' : ''}）</span>`);
+      }
       if (d.is_stock_rwa) bdg.push(`<span class="badge accent">🏛️ 股票 / Pre-IPO / 商品合约</span>`);
       if (d.asset_identity_conflict) bdg.push(`<span class="badge crit">⚠️ 同名异币冲突（已暂停跨所流通率与充提告警）</span>`);
       if (d.chain_supply?.has_supply_anomaly) bdg.push(`<span class="badge crit" title="检测到某条链上的代币合约总量或 DEX 价严重异常（疑似遭遇增发攻击或为已废弃旧合约）">⚠️ 链上合约异常增发/旧合约</span>`);
@@ -3267,12 +3282,17 @@
             </th>
             <td data-label="现货代码" class="mono c-muted">${esc(s.code)}</td>
             <td data-label="现货最新价" class="num"><b class="c-up">$${fmtPx(s.last)}</b></td>
-            <td data-label="买一 / 卖一价" class="num c-muted">${s.bid > 0 ? '$' + fmtPx(s.bid) : '—'} / ${s.ask > 0 ? '$' + fmtPx(s.ask) : '—'}</td>
+            <td data-label="买一 / 卖一价" class="num c-muted">
+              <div class="cell-stack">
+                <span style="white-space:nowrap;">买 ${s.bid > 0 ? '$' + fmtPx(s.bid) : '—'}</span>
+                <small class="oi-method" style="white-space:nowrap;">卖 ${s.ask > 0 ? '$' + fmtPx(s.ask) : '—'}</small>
+              </div>
+            </td>
             <td data-label="相对合约溢价" class="num ${basisCls}">
               ${perpVsSpotBps === null
                 ? '未计溢价'
                 : `<div class="cell-stack">
-                     <span>${perpVsSpotBps >= 0 ? '+' : ''}${perpVsSpotBps.toFixed(1)} bp</span>
+                     <span style="white-space:nowrap;">${perpVsSpotBps >= 0 ? '+' : ''}${perpVsSpotBps.toFixed(1)} bp</span>
                      <small class="oi-method">(${(perpVsSpotBps / 100).toFixed(2)}%)${isDwClosed ? ' · 孤岛未计主基差' : ''}</small>
                    </div>`}
             </td>

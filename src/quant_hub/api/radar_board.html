@@ -738,6 +738,9 @@
       font-size: 10px; font-weight: 600; color: #93c5fd; background: rgba(59,130,246,0.14);
       border: 1px solid rgba(59,130,246,0.35); vertical-align: middle;
     }
+    .tag-chain.tag-multichain {
+      color: #c7d2fe; background: rgba(99,102,241,0.18); border-color: rgba(129,140,248,0.52);
+    }
     .dw-kv-list { display: flex; flex-direction: column; gap: 7px; }
     .dw-kv-row {
       display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
@@ -2584,6 +2587,16 @@
       return `<div class="l2-strip">${header}${isoWarnHtml}${summaryLine}<div class="l2-grid">${cards || '<span class="c-muted">暂无可用 L2 深度</span>'}</div></div>`;
     }
 
+    function renderMultiChainBadge(sym, compact = false) {
+      const m = state.dwSummary?.[sym]?._meta;
+      if (!m || !m.multiChain || !Array.isArray(m.chains) || m.chains.length < 2) return '';
+      const tip = `多链资产 (${m.chains.join(' / ')})，跨所充提需核对同链同合约`;
+      const lbl = compact
+        ? `多链·${m.chainCount}`
+        : `多链·${m.chainCount}(${esc(m.chains.slice(0, 2).join('/'))}${m.chainCount > 2 ? '+' : ''})`;
+      return `<span class="tag-chain tag-multichain" title="${esc(tip)}">${lbl}</span>`;
+    }
+
     function buildT1RowCells(r, visVenues, wlSet, tgtK, modeLbl, rowSeq) {
       const isExp = state.expandedSym === r.c.sym;
       const starred = wlSet.has(r.c.sym);
@@ -2599,7 +2612,7 @@
       const dwSymMeta = state.dwSummary?.[r.c.sym]?._meta;
       const bChain = (!r.isIsolatedNoSpot && dwSymMeta && dwSymMeta.chains && dwSymMeta.chains.length)
         ? (dwSymMeta.multiChain
-          ? `<span class="tag-chain" title="多链资产 (${esc(dwSymMeta.chains.join(', '))})，跨所充提需核对同链">${dwSymMeta.chainCount}链:${esc(dwSymMeta.chains.slice(0, 2).join('/'))}${dwSymMeta.chainCount > 2 ? '+' : ''}</span>`
+          ? renderMultiChainBadge(r.c.sym, false)
           : `<span class="tag-chain" style="opacity:0.75;">${esc(dwSymMeta.chains[0])}</span>`)
         : '';
       const safeSym = esc(r.c.sym);
@@ -3165,7 +3178,7 @@
         return `<tr>
           <td class="col-idx" data-label="序号">${t2Offset + idx + 1}</td>
           <th scope="row">${esc(v.name)}</th>
-          <td class="mono" style="font-weight:700;" data-label="币种">${esc(c.sym)}</td>
+          <td class="mono" style="font-weight:700;" data-label="币种">${esc(c.sym)}${renderMultiChainBadge(c.sym, true)}</td>
           <td class="c-muted" data-label="类型">${esc(v.kind)}</td>
           <td class="mono" style="font-weight:600;" data-label="本所原始代码">${esc(q.code)}</td>
           <td class="num" data-label="本所原始买一/卖一">${fmtPx(q.bid * mult, rawDec)} / ${fmtPx(q.ask * mult, rawDec)}</td>
@@ -3238,7 +3251,7 @@
           <td class="col-idx" data-label="序号">${t3Offset + idx + 1}</td>
           <th scope="row">
             <span class="c-accent" aria-hidden="true">${focused ? '● ' : ''}</span>
-            <span>${esc(r.sym)}</span>${rkTxt}
+            <span>${esc(r.sym)}</span>${renderMultiChainBadge(r.sym, true)}${rkTxt}
           </th>
           <td class="num c-accent" style="font-weight:700;" data-label="公允现价">${fmtPx(r.fair_price, r.dec)}</td>
           <td class="num" data-label="24h/7d/30d">${fmtPct(r.chg_24h_pct, 1)} / ${fmtPct(r.ret_7d_pct, 1)} / ${fmtPct(r.ret_30d_pct, 1)}</td>

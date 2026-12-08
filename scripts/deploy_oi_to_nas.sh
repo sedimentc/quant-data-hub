@@ -84,7 +84,7 @@ TAR_NAME="$1"
 ENV_PATCH_NAME="$2"
 HUB_DIR="/volume2/docker/quant-data-hub"
 tar -xzf "/tmp/${TAR_NAME}" -C "$HUB_DIR/"
-python3 - "/tmp/${ENV_PATCH_NAME}" "${HUB_DIR}/.env" <<'PYMERGE'
+sudo python3 - "/tmp/${ENV_PATCH_NAME}" "${HUB_DIR}/.env" <<'PYMERGE'
 import os, pathlib, shutil, sys, time
 patch_p, env_p = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 updates = dict(l.split("=", 1) for l in patch_p.read_text(encoding="utf-8").splitlines() if "=" in l)
@@ -127,7 +127,8 @@ $DCMD exec quant-api python -m py_compile \
   /app/src/quant_hub/api/oi_monitor.py \
   /app/src/quant_hub/api/server.py
 if $DCMD compose version >/dev/null 2>&1; then
-  $DCMD compose -f "${HUB_DIR}/docker/docker-compose.nas.yml" up -d --no-deps quant-api daily-scheduler
+  $DCMD compose -p docker -f "${HUB_DIR}/docker/docker-compose.nas.yml" up -d --no-deps quant-api
+  $DCMD restart quant-daily-scheduler
 else
   $DCMD restart quant-api quant-daily-scheduler
 fi
@@ -137,7 +138,7 @@ else
   echo "  -> Step 2a: Enter mac-mini-1 (liu3) password once to upload tarball:"
   scp -q "${SSH_OPTS[@]}" "$TAR_LOCAL" "$ENV_PATCH_LOCAL" "${MAC_MINI}:/tmp/"
   echo "  -> Step 2b: Forwarding from mac-mini-1 to NAS (enter liu3 then NAS pfg password):"
-  ssh -t "${SSH_OPTS[@]}" "$MAC_MINI" "scp -q -O -o PreferredAuthentications=password -o PubkeyAuthentication=no /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} ${NAS_HOST}:/tmp/ && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && ssh -t -o PreferredAuthentications=password -o PubkeyAuthentication=no ${NAS_HOST} 'HUB_DIR=/volume2/docker/quant-data-hub && tar -xzf /tmp/${TAR_NAME} -C \$HUB_DIR/ && python3 -c \"import os,pathlib,shutil,time; p=pathlib.Path(\\\"/tmp/${ENV_PATCH_NAME}\\\"); e=pathlib.Path(\\\"\$HUB_DIR/.env\\\"); u=dict(l.split(\\\"=\\\",1) for l in p.read_text().splitlines() if \\\"=\\\" in l); ts=time.strftime(\\\"%Y%m%d_%H%M%S\\\"); shutil.copy2(e,f\\\"{e}.bak_{ts}\\\") if (u and e.exists()) else None; cur=e.read_text().splitlines() if e.exists() else []; seen=set(); out=[(f\\\"{l.split(chr(61),1)[0].strip()}={u[l.split(chr(61),1)[0].strip()]}\\\" if (chr(61) in l and not l.strip().startswith(chr(35)) and l.split(chr(61),1)[0].strip() in u and not seen.add(l.split(chr(61),1)[0].strip())) else l) for l in cur]+[f\\\"{k}={v}\\\" for k,v in u.items() if k not in seen]; t=pathlib.Path(f\\\"{e}.tmp_{ts}\\\"); t.write_text(chr(10).join(out)+chr(10)) if u else None; os.chmod(t,0o600) if u else None; os.replace(t,e) if u else None\" && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && (DCMD=docker; docker info >/dev/null 2>&1 || DCMD=\"sudo docker\"; \$DCMD exec quant-api python -m py_compile /app/src/quant_hub/config.py /app/src/quant_hub/collectors/oi_anomaly_collector.py /app/src/quant_hub/api/fee_profile.py /app/src/quant_hub/api/l2_depth.py /app/src/quant_hub/api/live_radar.py /app/src/quant_hub/api/alert_engine.py /app/src/quant_hub/api/oi_monitor.py /app/src/quant_hub/api/server.py && (\$DCMD compose -f \$HUB_DIR/docker/docker-compose.nas.yml up -d --no-deps quant-api daily-scheduler || \$DCMD restart quant-api quant-daily-scheduler))'"
+  ssh -t "${SSH_OPTS[@]}" "$MAC_MINI" "scp -q -O -o PreferredAuthentications=password -o PubkeyAuthentication=no /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} ${NAS_HOST}:/tmp/ && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && ssh -t -o PreferredAuthentications=password -o PubkeyAuthentication=no ${NAS_HOST} 'HUB_DIR=/volume2/docker/quant-data-hub && tar -xzf /tmp/${TAR_NAME} -C \$HUB_DIR/ && sudo python3 -c \"import os,pathlib,shutil,time; p=pathlib.Path(\\\"/tmp/${ENV_PATCH_NAME}\\\"); e=pathlib.Path(\\\"\$HUB_DIR/.env\\\"); u=dict(l.split(\\\"=\\\",1) for l in p.read_text().splitlines() if \\\"=\\\" in l); ts=time.strftime(\\\"%Y%m%d_%H%M%S\\\"); shutil.copy2(e,f\\\"{e}.bak_{ts}\\\") if (u and e.exists()) else None; cur=e.read_text().splitlines() if e.exists() else []; seen=set(); out=[(f\\\"{l.split(chr(61),1)[0].strip()}={u[l.split(chr(61),1)[0].strip()]}\\\" if (chr(61) in l and not l.strip().startswith(chr(35)) and l.split(chr(61),1)[0].strip() in u and not seen.add(l.split(chr(61),1)[0].strip())) else l) for l in cur]+[f\\\"{k}={v}\\\" for k,v in u.items() if k not in seen]; t=pathlib.Path(f\\\"{e}.tmp_{ts}\\\"); t.write_text(chr(10).join(out)+chr(10)) if u else None; os.chmod(t,0o600) if u else None; os.replace(t,e) if u else None\" && rm -f /tmp/${TAR_NAME} /tmp/${ENV_PATCH_NAME} && (DCMD=docker; docker info >/dev/null 2>&1 || DCMD=\"sudo docker\"; \$DCMD exec quant-api python -m py_compile /app/src/quant_hub/config.py /app/src/quant_hub/collectors/oi_anomaly_collector.py /app/src/quant_hub/api/fee_profile.py /app/src/quant_hub/api/l2_depth.py /app/src/quant_hub/api/live_radar.py /app/src/quant_hub/api/alert_engine.py /app/src/quant_hub/api/oi_monitor.py /app/src/quant_hub/api/server.py && (\$DCMD compose -p docker -f \$HUB_DIR/docker/docker-compose.nas.yml up -d --no-deps quant-api && \$DCMD restart quant-daily-scheduler || \$DCMD restart quant-api quant-daily-scheduler))'"
 fi
 
 echo "=== [4/4] Verifying live NAS /oi-monitor & /v1/oi/overview ==="

@@ -4994,6 +4994,7 @@ def get_oi_overview(
             tags.append(f"{min_int_h:g}h高频结算")
 
         # Bulk Deposit/Withdraw status summary — skip non-transferable stock/Pre-IPO RWA & unverified collisions (keep PAXG/XAUT!)
+        dw_flat: list[dict[str, Any]] = []
         if (is_stock_rwa and sym not in TRANSFERABLE_RWA_TOKENS) or identity_conflict:
             dw_sum = _summarize_dw_rows([])
             dw_blocked = False
@@ -5009,6 +5010,20 @@ def get_oi_overview(
             elif dw_sum["severe_dep_blocked"]:
                 cnt_dw_blocked += 1
                 tags.append("多所充值暂停")
+
+        ov_chains_map: dict[str, str] = {}
+        if not ((is_stock_rwa and sym not in TRANSFERABLE_RWA_TOKENS) or identity_conflict):
+            for r_dw in dw_flat:
+                ch_c = _dw_chain(r_dw)
+                if ch_c and ch_c.upper() not in _DW_IGNORED_NATIVE_CHAINS:
+                    ov_chains_map.setdefault(ch_c.upper(), ch_c)
+            sup_plats = sup_row.get("platforms")
+            if isinstance(sup_plats, dict):
+                for pk in sup_plats.keys():
+                    ch_p = _CHAIN_ID_TO_DW_CANON.get(str(pk or "").lower().strip())
+                    if ch_p and ch_p.upper() not in _DW_IGNORED_NATIVE_CHAINS:
+                        ov_chains_map.setdefault(ch_p.upper(), ch_p)
+        ov_chains = sorted(ov_chains_map.values())
 
         is_hf = sym in hf_set
         is_anomaly = bool(tags) or is_hf
@@ -5046,6 +5061,9 @@ def get_oi_overview(
                 "display_ticker": display_ticker,
                 "name": str(friendly_nm or sup_row.get("name") or sym),
                 "merged_aliases": aliases_for_sym,
+                "chains": ov_chains,
+                "chain_count": len(ov_chains),
+                "is_multi_chain": len(ov_chains) >= 2,
                 "is_stock_rwa": is_stock_rwa,
                 "is_transferable_rwa": sym in TRANSFERABLE_RWA_TOKENS,
                 "asset_identity_conflict": identity_conflict,
@@ -5561,6 +5579,18 @@ def get_oi_coin_detail(
         onchain_rows = []
 
     chain_meta_annotated = _annotate_chain_supply_integrity(chain_meta, dw_status, fair_px)
+    dt_chains_map: dict[str, str] = {}
+    if not ((is_stock_rwa and sym_u not in TRANSFERABLE_RWA_TOKENS) or identity_conflict):
+        for r_dw in ((dw_status or {}).get("routes") or []):
+            ch_c = str(r_dw.get("chain") or _dw_chain(r_dw)).strip()
+            if ch_c and ch_c.upper() not in _DW_IGNORED_NATIVE_CHAINS:
+                dt_chains_map.setdefault(ch_c.upper(), ch_c)
+        for c_obj in ((chain_meta_annotated or {}).get("chains") or []):
+            cid = str(c_obj.get("chain_id") or "").lower().strip()
+            ch_p = _CHAIN_ID_TO_DW_CANON.get(cid) or str(c_obj.get("label") or "").strip()
+            if ch_p and ch_p.upper() not in _DW_IGNORED_NATIVE_CHAINS:
+                dt_chains_map.setdefault(ch_p.upper(), ch_p)
+    dt_chains = sorted(dt_chains_map.values())
     spec = ASSET_IDENTITY_SPECS.get(sym_u) or {}
     merged_aliases = list((state.get("canon_aliases") or {}).get(sym_u) or [])
     alert_cfg = load_alert_config()
@@ -5572,6 +5602,9 @@ def get_oi_coin_detail(
         "display_ticker": str(spec.get("display_ticker") or sym_u),
         "name": spec.get("friendly_name") or TRADFI_FRIENDLY_NAMES.get(sym_u) or chain_meta_annotated.get("name") or sup_row.get("name") or sym_u,
         "merged_aliases": merged_aliases,
+        "chains": dt_chains,
+        "chain_count": len(dt_chains),
+        "is_multi_chain": len(dt_chains) >= 2,
         "is_stock_rwa": is_stock_rwa,
         "is_transferable_rwa": sym_u in TRANSFERABLE_RWA_TOKENS,
         "asset_identity_conflict": identity_conflict,
