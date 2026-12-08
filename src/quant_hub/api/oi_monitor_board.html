@@ -2993,6 +2993,22 @@
     }
 
     function renderDetail(d) {
+      state._syncedDetailCache = state._syncedDetailCache || {};
+      const _symKey = d.sym || '';
+      const _pAll = (d.venues_perp || []).filter(v => v && v.last > 0 && Number.isFinite(v.fetched_at_ms) && v.fetched_at_ms > 0);
+      const _primSet = new Set(['binance', 'okx', 'bybit', 'bitget', 'mexc', 'hyperliquid', 'aster']);
+      const _primTimes = _pAll.filter(v => _primSet.has(v.venue)).map(v => v.fetched_at_ms);
+      const _syncTimes = _primTimes.length >= 2 ? _primTimes : _pAll.map(v => v.fetched_at_ms);
+      const _skewMs = _syncTimes.length >= 2 ? (Math.max(..._syncTimes) - Math.min(..._syncTimes)) : 0;
+      const _cachedDet = state._syncedDetailCache[_symKey];
+      const _nowWall = Date.now();
+      if (_skewMs > 1600 && _cachedDet && (_nowWall - _cachedDet.tsMs) <= 8000 && $('view-detail').dataset.renderedSym === _symKey) {
+        const oiCnt = (_cachedDet.data.venues_perp || []).filter(v => v.oi_usd > 0).length;
+        const tStrHold = new Date(_cachedDet.data.ts_utc_ms || _nowWall).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+        $('live-status').textContent = `${_symKey} 同步门控中 (各所价差时差 ${(_skewMs / 1000).toFixed(1)}s > 1.6s，暂保 ${tStrHold} 齐帧 · ${oiCnt} 所)`;
+        return;
+      }
+      state._syncedDetailCache[_symKey] = { data: d, tsMs: _nowWall };
       state.lastDetail = d;
       if (d.oi_alert_enabled !== undefined || d.alert_channel_configured !== undefined) {
         updateFeishuAlertButton(
@@ -3451,7 +3467,7 @@
           <strong>当前采用的有效流通量</strong>
           <b>${d.effective_circ_supply > 0 ? fmtNum(d.effective_circ_supply) + ' · ' + esc(d.circ_source) : esc(d.circ_source || '无数据')}</b>
         </div>
-        ${isEvaa && !d.effective_circ_supply ? '<div class="c-warn" style="font-size:11.5px;margin-bottom:6px;">说明：EVAA 两链铸造总量约 49.05M，但跨链桥库存、团队锁仓与真实可交易余额尚未核清，各源报数差异极大，故默认标注「待核实」；点击下方任意来源的「采用此口径」即可切换全站 OI/流通计算。</div>' : ''}
+        ${isEvaa ? '<div class="c-warn" style="font-size:11.5px;margin-bottom:6px;">备注：EVAA 默认按 CMC/Binance 口径（约 17.85M）计算 OI/流通；两链铸造总量约 49.05M（上限 50M），存在跨链桥库存与未归类大户，各源报数差异较大（如 CG 约 6.62M），仅供参考，可在下方切换口径。</div>' : ''}
         ${srcRowsHtml}
         <div class="kv" style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border);">
           <span>总发行 / 最大供应</span>
