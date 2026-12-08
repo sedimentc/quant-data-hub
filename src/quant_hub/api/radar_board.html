@@ -3050,8 +3050,7 @@
           && state._lockedPageSyms.includes(state.expandedSym)
           && computedBySym.has(state.expandedSym);
         if (hasValidLock) {
-          // Keep current page row order stationary while detail drawer is open; still sync pager bar totals
-          paginateItems('t1', rows);
+          // Keep current page row order & page number stationary while detail drawer is open
           pageRows = state._lockedPageSyms.map(sym => computedBySym.get(sym)).filter(Boolean);
         } else {
           pageRows = paginateItems('t1', rows);
@@ -3066,6 +3065,8 @@
         state._lockedPageSyms = null;
         pageRows = paginateItems('t1', rows);
       }
+      state._lastRenderedPageSyms = pageRows.map(r => r.c.sym);
+      state._lastRenderedCtxSig = lockCtxSig;
 
       const tbody = document.getElementById('t1-body');
       const colSpan = 9 + visVenues.length;
@@ -3511,6 +3512,11 @@
         const sym = t1Row.dataset.rowSym;
         state.expandedSym = state.expandedSym === sym ? null : sym;
         if (state.expandedSym) {
+          // Freeze the currently visible row order immediately on click before re-rendering
+          if (!Array.isArray(state._lockedPageSyms) && Array.isArray(state._lastRenderedPageSyms) && state._lastRenderedPageSyms.includes(sym)) {
+            state._lockedPageSyms = [...state._lastRenderedPageSyms];
+            state._lockedCtxSig = state._lastRenderedCtxSig;
+          }
           state.focusSym = sym;
           document.getElementById('sync-coin-label').textContent = sym;
           fetchL2Check(sym, state.cat, false);
