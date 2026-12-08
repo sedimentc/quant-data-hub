@@ -251,8 +251,9 @@ VENUE_SPOT_IDENTITY_MAP: dict[tuple[str, str], str] = {
     ("bitget", "UPUSDT"): "UPSUPERFORM",
     ("bitget", "RONUSDT"): "RONBITGET",
     ("bitget", "RTUSDT"): "RTBITGET",
-    # Gate ELON_USDT is Aptos Echelon (~$0.020) vs MEXC Dogelon Mars (~$1.35e-8)
+    # Gate/Bybit ELON is Aptos Echelon (~$0.020) vs MEXC Dogelon Mars (~$1.35e-8)
     ("gate", "ELON_USDT"): "ELONECHELON",
+    ("bybit", "ELONUSDT"): "ELONECHELON",
     # Bitget/KuCoin/MEXC ACN spot (~$0.0022 crypto) vs Accenture stock ACN perps (~$248)
     ("bitget", "ACNUSDT"): "ACNCRYPTO",
     ("kucoin", "ACN-USDT"): "ACNCRYPTO",
@@ -275,6 +276,7 @@ VENUE_DW_IDENTITY_MAP: dict[tuple[str, str], str] = {
     ("kucoin", "RONIN"): "RON",
     ("bitget", "RT"): "RTBITGET",
     ("gate", "ELON"): "ELONECHELON",
+    ("bybit", "ELON"): "ELONECHELON",
     ("bitget", "ACN"): "ACNCRYPTO",
     ("kucoin", "ACN"): "ACNCRYPTO",
     ("mexc", "ACN"): "ACNCRYPTO",
@@ -412,6 +414,8 @@ def update_cached_funding_interval(venue: str, code: str, interval_h: float | No
         _STATIC_MULT_CACHE["aster_funding_interval"][c_s] = iv
     elif vid == "htx":
         _STATIC_MULT_CACHE["htx_funding_interval"][c_s] = iv
+    elif vid == "bingx":
+        _STATIC_MULT_CACHE.setdefault("bingx_funding_interval", {})[c_s] = iv
     elif vid == "okx":
         cur = _STATIC_MULT_CACHE["okx_funding_map"].get(c_s)
         if isinstance(cur, dict):
@@ -1509,15 +1513,66 @@ def update_watchlist(action: str, sym: str = "", syms: list[str] | None = None) 
         return cur
 
 
-def _make_client(proxy_url: str | None, timeout: float = 6.5) -> httpx.Client:
-    kw: dict[str, Any] = {
-        "timeout": timeout,
-        "follow_redirects": True,
-        "headers": {"User-Agent": CHROME_UA, "Accept": "application/json"},
-    }
-    if proxy_url:
-        kw["proxy"] = proxy_url
-    return httpx.Client(**kw)
+_HTTP_POOL_LOCK = threading.Lock()
+_HTTP_CLIENT_POOL: dict[tuple[str, float], httpx.Client] = {}
+_BG_OI_SWEEP_LOCK = threading.Lock()
+_BG_OI_SWEEP_RUNNING: set[str] = set()
+
+
+class _PooledClientCtx:
+    """Context-manager wrapper keeping persistent Keep-Alive TLS sockets alive across 1s ticks."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self._client = client
+
+    def __enter__(self) -> httpx.Client:
+        return self._client
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        return False
+
+
+def _make_client(proxy_url: str | None, timeout: float = 6.5) -> Any:
+    key = (str(proxy_url or ""), round(float(timeout), 1))
+    with _HTTP_POOL_LOCK:
+        cli = _HTTP_CLIENT_POOL.get(key)
+        if cli is None or cli.is_closed:
+            if len(_HTTP_CLIENT_POOL) >= 12:
+                _, old_cli = _HTTP_CLIENT_POOL.popitem()
+                try:
+                    old_cli.close()
+                except Exception:
+                    pass
+            kw: dict[str, Any] = {
+                "timeout": timeout,
+                "follow_redirects": True,
+                "headers": {"User-Agent": CHROME_UA, "Accept": "application/json"},
+                "limits": httpx.Limits(max_keepalive_connections=24, max_connections=48, keepalive_expiry=45.0),
+            }
+            if proxy_url:
+                kw["proxy"] = proxy_url
+            cli = httpx.Client(**kw)
+            _HTTP_CLIENT_POOL[key] = cli
+    return _PooledClientCtx(cli)
+
+
+def _spawn_async_oi_sweep(tag: str, fn: Any) -> None:
+    """Run slow multi-symbol /openInterest polling off the critical price hot-path (single-flight)."""
+    with _BG_OI_SWEEP_LOCK:
+        if tag in _BG_OI_SWEEP_RUNNING:
+            return
+        _BG_OI_SWEEP_RUNNING.add(tag)
+
+    def _runner() -> None:
+        try:
+            fn()
+        except Exception as exc:
+            logger.debug("Async OI sweep error (%s): %s", tag, exc)
+        finally:
+            with _BG_OI_SWEEP_LOCK:
+                _BG_OI_SWEEP_RUNNING.discard(tag)
+
+    threading.Thread(target=_runner, daemon=True, name=f"oi-sweep-{tag}").start()
 
 
 def _write_oi_cache(
@@ -1689,30 +1744,39 @@ def _fetch_binance(proxy_url: str | None) -> dict[str, Any]:
     perp: dict[str, dict[str, Any]] = {}
     spot: dict[str, dict[str, Any]] = {}
     tot_vol, tot_oi, pairs = 0.0, 0.0, 0
-    with _make_client(proxy_url, timeout=6.0) as c:
-        if (now - _STATIC_MULT_CACHE.get("binance_market_ts", 0.0)) > 8.0 or not _STATIC_MULT_CACHE.get("binance_t24_list"):
-            r_bt = c.get("https://fapi.binance.com/fapi/v1/ticker/bookTicker")
+    with _make_client(proxy_url, timeout=4.5) as c:
+        need_heavy = (now - _STATIC_MULT_CACHE.get("binance_market_ts", 0.0)) > 10.0 or not _STATIC_MULT_CACHE.get("binance_t24_list")
+        need_bbo = need_heavy or (now - _STATIC_MULT_CACHE.get("binance_bt_ts", 0.0)) >= 0.55 or not _STATIC_MULT_CACHE.get("binance_bt_map")
+        if need_bbo:
+            r_bt = c.get("https://fapi.binance.com/fapi/v1/ticker/bookTicker", timeout=2.5)
             if _note_binance_rate_limit(r_bt) or r_bt.status_code != 200:
-                return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
-            r_24 = c.get("https://fapi.binance.com/fapi/v1/ticker/24hr")
-            if _note_binance_rate_limit(r_24) or r_24.status_code != 200:
-                return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
-            r_pi = c.get("https://fapi.binance.com/fapi/v1/premiumIndex")
-            if _note_binance_rate_limit(r_pi) or r_pi.status_code != 200:
-                return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
-            bt_json = r_bt.json() or []
-            t24_json = r_24.json() or []
-            pi_json = r_pi.json() or []
-            if not isinstance(t24_json, list):
-                return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
-            _STATIC_MULT_CACHE["binance_bt_map"] = {x["symbol"]: x for x in bt_json if isinstance(x, dict) and str(x.get("symbol", "")).endswith("USDT")}
-            _STATIC_MULT_CACHE["binance_t24_list"] = t24_json
-            _STATIC_MULT_CACHE["binance_pi_map"] = {x["symbol"]: x for x in pi_json if isinstance(x, dict) and "symbol" in x}
-            _STATIC_MULT_CACHE["binance_market_ts"] = now
+                if not _STATIC_MULT_CACHE.get("binance_t24_list"):
+                    return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
+            else:
+                bt_json = r_bt.json() or []
+                if isinstance(bt_json, list) and bt_json:
+                    _STATIC_MULT_CACHE["binance_bt_map"] = {
+                        x["symbol"]: x for x in bt_json if isinstance(x, dict) and str(x.get("symbol", "")).endswith("USDT")
+                    }
+                    _STATIC_MULT_CACHE["binance_bt_ts"] = time.time()
+        if need_heavy:
+            r_24 = c.get("https://fapi.binance.com/fapi/v1/ticker/24hr", timeout=4.0)
+            if not _note_binance_rate_limit(r_24) and r_24.status_code == 200:
+                t24_json = r_24.json() or []
+                if isinstance(t24_json, list) and t24_json:
+                    _STATIC_MULT_CACHE["binance_t24_list"] = t24_json
+                    _STATIC_MULT_CACHE["binance_market_ts"] = time.time()
+            r_pi = c.get("https://fapi.binance.com/fapi/v1/premiumIndex", timeout=3.5)
+            if not _note_binance_rate_limit(r_pi) and r_pi.status_code == 200:
+                pi_json = r_pi.json() or []
+                if isinstance(pi_json, list) and pi_json:
+                    _STATIC_MULT_CACHE["binance_pi_map"] = {x["symbol"]: x for x in pi_json if isinstance(x, dict) and "symbol" in x}
 
-        bt_map = _STATIC_MULT_CACHE["binance_bt_map"]
-        t24_list = _STATIC_MULT_CACHE["binance_t24_list"]
-        pi_map = _STATIC_MULT_CACHE["binance_pi_map"]
+        bt_map = _STATIC_MULT_CACHE.get("binance_bt_map") or {}
+        t24_list = _STATIC_MULT_CACHE.get("binance_t24_list") or []
+        pi_map = _STATIC_MULT_CACHE.get("binance_pi_map") or {}
+        if not t24_list:
+            return {"venue": "binance", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
 
         # Refresh Binance funding intervals (1h / 4h / 8h) every 10 minutes
         if now - _STATIC_MULT_CACHE["binance_funding_info_ts"] > 600:
@@ -1804,45 +1868,53 @@ def _fetch_binance(proxy_url: str | None) -> dict[str, Any]:
             else:
                 wrapped_bn = True
 
-            stop_flag = threading.Event()
-            bn_deadline = time.monotonic() + 6.5
+            def _run_bn_oi_bg(targets_snap: list[str] = list(raw_targets), wrap_snap: bool = wrapped_bn) -> None:
+                stop_flag = threading.Event()
+                bn_deadline = time.monotonic() + 6.5
 
-            def _one_oi(rs: str) -> tuple[str, float | None, bool, str]:
-                if stop_flag.is_set():
-                    return rs, None, False, "rate_limited"
-                if time.monotonic() >= bn_deadline:
-                    return rs, None, False, "__skip__"
-                try:
-                    resp = c.get(f"https://fapi.binance.com/fapi/v1/openInterest?symbol={rs}", timeout=2.0)
-                    if _note_binance_rate_limit(resp):
-                        stop_flag.set()
-                        return rs, None, False, f"http_{resp.status_code}"
-                    if resp.status_code != 200:
-                        return rs, None, False, f"http_{resp.status_code}"
-                    roi = resp.json() or {}
-                    if roi.get("openInterest") is None:
-                        return rs, None, False, "empty_field"
-                    return rs, _f(roi.get("openInterest")), True, ""
-                except Exception as exc:
-                    return rs, None, False, type(exc).__name__
+                def _one_oi(rs: str) -> tuple[str, float | None, bool, str]:
+                    if stop_flag.is_set():
+                        return rs, None, False, "rate_limited"
+                    if time.monotonic() >= bn_deadline:
+                        return rs, None, False, "__skip__"
+                    try:
+                        with _make_client(proxy_url, timeout=2.2) as oc:
+                            resp = oc.get(f"https://fapi.binance.com/fapi/v1/openInterest?symbol={rs}", timeout=2.0)
+                        if _note_binance_rate_limit(resp):
+                            stop_flag.set()
+                            return rs, None, False, f"http_{resp.status_code}"
+                        if resp.status_code != 200:
+                            return rs, None, False, f"http_{resp.status_code}"
+                        roi = resp.json() or {}
+                        if roi.get("openInterest") is None:
+                            return rs, None, False, "empty_field"
+                        return rs, _f(roi.get("openInterest")), True, ""
+                    except Exception as exc:
+                        return rs, None, False, type(exc).__name__
 
-            with ThreadPoolExecutor(max_workers=4) as oi_pool:
-                for rs_k, oi_v, oi_ok, oi_err in oi_pool.map(_one_oi, raw_targets):
-                    if oi_err != "__skip__":
-                        _write_oi_cache(_STATIC_MULT_CACHE["binance_oi"], rs_k, oi_v, now, oi_ok, oi_err)
-            if wrapped_bn and not stop_flag.is_set():
-                _STATIC_MULT_CACHE["binance_sweep_rounds"] = int(_STATIC_MULT_CACHE.get("binance_sweep_rounds", 0)) + 1
+                ts_oi = time.time()
+                with ThreadPoolExecutor(max_workers=4) as oi_pool:
+                    for rs_k, oi_v, oi_ok, oi_err in oi_pool.map(_one_oi, targets_snap):
+                        if oi_err != "__skip__":
+                            _write_oi_cache(_STATIC_MULT_CACHE["binance_oi"], rs_k, oi_v, ts_oi, oi_ok, oi_err)
+                if wrap_snap and not stop_flag.is_set():
+                    _STATIC_MULT_CACHE["binance_sweep_rounds"] = int(_STATIC_MULT_CACHE.get("binance_sweep_rounds", 0)) + 1
+
+            _spawn_async_oi_sweep("binance", _run_bn_oi_bg)
 
         fi_map = _STATIC_MULT_CACHE["binance_funding_interval"]
-        bn_fetched_ms = int(_STATIC_MULT_CACHE.get("binance_market_ts", now) * 1000)
-        now_ms = int(now * 1000)
+        bt_fresh_ts = float(_STATIC_MULT_CACHE.get("binance_bt_ts", 0.0))
+        mkt_ts = float(_STATIC_MULT_CACHE.get("binance_market_ts", now))
+        bn_fetched_ms = int(max(bt_fresh_ts, mkt_ts) * 1000)
+        bbo_newer = bt_fresh_ts > mkt_ts
+        now_ms = int(time.time() * 1000)
         for it in t24_list:
             sym = str(it.get("symbol") or "")
             if not sym.endswith("USDT"):
                 continue
             qv = _f(it.get("quoteVolume"))
-            last_raw = _f(it.get("lastPrice"))
-            if last_raw <= 0 or qv <= 1000:
+            last_t24 = _f(it.get("lastPrice"))
+            if last_t24 <= 0 or qv <= 1000:
                 continue
             tot_vol += qv
             pairs += 1
@@ -1852,6 +1924,7 @@ def _fetch_binance(proxy_url: str | None) -> dict[str, Any]:
             bid_raw_orig = _f(bt.get("bidPrice"))
             ask_raw_orig = _f(bt.get("askPrice"))
             has_real_bbo = bid_raw_orig > 0 and ask_raw_orig > 0 and bid_raw_orig <= ask_raw_orig * 1.05
+            last_raw = ((bid_raw_orig + ask_raw_orig) * 0.5) if (bbo_newer and has_real_bbo) else last_t24
             bid_raw = bid_raw_orig if bid_raw_orig > 0 else last_raw
             ask_raw = ask_raw_orig if ask_raw_orig > 0 else last_raw
             mark_raw = _f(pi.get("markPrice"), last_raw)
@@ -1965,6 +2038,38 @@ def _fetch_binance(proxy_url: str | None) -> dict[str, Any]:
                     _STATIC_MULT_CACHE["binance_spot_ts"] = now
             except Exception:
                 pass
+        elif (now - _STATIC_MULT_CACHE.get("binance_spot_bt_ts", 0.0)) >= 1.8 and _STATIC_MULT_CACHE.get("binance_spot"):
+            # Fast 1.8s Spot BBO overlay without fetching heavy 24hr payload
+            try:
+                for sp_host in ("https://data-api.binance.vision", "https://api.binance.com"):
+                    try:
+                        sp_bt_fast = c.get(f"{sp_host}/api/v3/ticker/bookTicker", timeout=2.5).json() or []
+                        if isinstance(sp_bt_fast, list) and sp_bt_fast:
+                            bt_now_ms = int(time.time() * 1000)
+                            cached_sp = _STATIC_MULT_CACHE["binance_spot"]
+                            for x in sp_bt_fast:
+                                sym_s = str(x.get("symbol") or "")
+                                if not sym_s.endswith("USDT"):
+                                    continue
+                                base_s = sym_s[:-4].upper()
+                                row_s = cached_sp.get(base_s)
+                                if not row_s:
+                                    continue
+                                b_s, a_s = _f(x.get("bidPrice")), _f(x.get("askPrice"))
+                                if b_s > 0 and a_s > 0:
+                                    row_s["bid"] = b_s
+                                    row_s["ask"] = a_s
+                                    row_s["last"] = (b_s + a_s) * 0.5
+                                    row_s["bidDepthU"] = _f(x.get("bidQty")) * b_s
+                                    row_s["askDepthU"] = _f(x.get("askQty")) * a_s
+                                    row_s["fetchedAtMs"] = bt_now_ms
+                                    row_s["hasRealBbo"] = True
+                            _STATIC_MULT_CACHE["binance_spot_bt_ts"] = time.time()
+                            break
+                    except Exception:
+                        continue
+            except Exception:
+                pass
         # Enforce 60s max-age on local Binance spot cache so stale quotes yield to grace/expiry (N31)
         spot = dict(_STATIC_MULT_CACHE.get("binance_spot") or {}) if (now - _STATIC_MULT_CACHE.get("binance_spot_ts", 0.0)) <= 60.0 else {}
     return {"venue": "binance", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs}}
@@ -1978,39 +2083,70 @@ def _fetch_okx(proxy_url: str | None) -> dict[str, Any]:
     with _make_client(proxy_url, timeout=5.0) as c:
         _refresh_static_mults(c)
         ct_map = _STATIC_MULT_CACHE["okx_ctval"]
-        sw_list = (c.get("https://www.okx.com/api/v5/market/tickers?instType=SWAP").json() or {}).get("data", [])
+        sw_list = (c.get("https://www.okx.com/api/v5/market/tickers?instType=SWAP", timeout=2.5).json() or {}).get("data", [])
+        perp_fetched_ms = int(time.time() * 1000)
 
-        # M6: Explicitly verify OKX bulk OI status so rate-limit/timeout NEVER masquerades as genuine 0 OI
-        oi_fetch_ok = False
-        oi_err_reason = ""
-        oi_map: dict[str, float] = {}
-        oi_ccy_map: dict[str, float] = {}
-        try:
-            r_oi = c.get("https://www.okx.com/api/v5/public/open-interest?instType=SWAP", timeout=5.0)
-            if r_oi.status_code != 200:
-                oi_err_reason = f"http_{r_oi.status_code}"
-            else:
-                j_oi = r_oi.json() or {}
-                code_oi = str(j_oi.get("code") or "")
-                oi_list = j_oi.get("data")
-                if code_oi != "0" or not isinstance(oi_list, list) or not oi_list:
-                    oi_err_reason = f"api_code_{code_oi or 'empty'}"
+        # M6: Explicitly verify OKX bulk OI status (throttled to 6s off 1s price hot-path) so rate-limit/timeout NEVER masquerades as genuine 0 OI
+        need_okx_oi_mk = (now - float(_STATIC_MULT_CACHE.get("okx_oi_mk_ts", 0.0))) >= 6.0 or not _STATIC_MULT_CACHE.get("okx_oi_state")
+        if need_okx_oi_mk:
+            oi_fetch_ok = False
+            oi_err_reason = ""
+            oi_map: dict[str, float] = {}
+            oi_ccy_map: dict[str, float] = {}
+            try:
+                r_oi = c.get("https://www.okx.com/api/v5/public/open-interest?instType=SWAP", timeout=4.0)
+                if r_oi.status_code != 200:
+                    oi_err_reason = f"http_{r_oi.status_code}"
                 else:
-                    for x in oi_list:
-                        if not isinstance(x, dict):
-                            continue
-                        iid_x = str(x.get("instId") or "")
-                        if not iid_x.endswith("-USDT-SWAP"):
-                            continue
-                        if x.get("oiUsd") is None and x.get("oiCcy") is None:
-                            continue
-                        oi_map[iid_x] = _f(x.get("oiUsd"))
-                        oi_ccy_map[iid_x] = _f(x.get("oiCcy"))
-                    oi_fetch_ok = bool(oi_map)
-                    if not oi_fetch_ok:
-                        oi_err_reason = "empty_usdt_swap_oi"
-        except Exception as exc:
-            oi_err_reason = type(exc).__name__
+                    j_oi = r_oi.json() or {}
+                    code_oi = str(j_oi.get("code") or "")
+                    oi_list = j_oi.get("data")
+                    if code_oi != "0" or not isinstance(oi_list, list) or not oi_list:
+                        oi_err_reason = f"api_code_{code_oi or 'empty'}"
+                    else:
+                        for x in oi_list:
+                            if not isinstance(x, dict):
+                                continue
+                            iid_x = str(x.get("instId") or "")
+                            if not iid_x.endswith("-USDT-SWAP"):
+                                continue
+                            if x.get("oiUsd") is None and x.get("oiCcy") is None:
+                                continue
+                            oi_map[iid_x] = _f(x.get("oiUsd"))
+                            oi_ccy_map[iid_x] = _f(x.get("oiCcy"))
+                        oi_fetch_ok = bool(oi_map)
+                        if not oi_fetch_ok:
+                            oi_err_reason = "empty_usdt_swap_oi"
+            except Exception as exc:
+                oi_err_reason = type(exc).__name__
+
+            mk_map: dict[str, float] = dict(_STATIC_MULT_CACHE.get("okx_mk_map") or {})
+            try:
+                mk_list = (c.get("https://www.okx.com/api/v5/public/mark-price?instType=SWAP", timeout=3.5).json() or {}).get("data", [])
+                if mk_list:
+                    mk_map = {str(x.get("instId") or ""): _f(x.get("markPx")) for x in mk_list if _f(x.get("markPx")) > 0}
+                    _STATIC_MULT_CACHE["okx_mk_map"] = mk_map
+            except Exception:
+                pass
+
+            prev_oi_state = _STATIC_MULT_CACHE.get("okx_oi_state")
+            if oi_fetch_ok or not prev_oi_state:
+                _STATIC_MULT_CACHE["okx_oi_state"] = {
+                    "ok": oi_fetch_ok,
+                    "err": oi_err_reason,
+                    "oi_map": oi_map,
+                    "oi_ccy_map": oi_ccy_map,
+                    "ts_ms": int(time.time() * 1000) if oi_fetch_ok else None,
+                }
+            _STATIC_MULT_CACHE["okx_oi_mk_ts"] = time.time()
+
+        oi_state = _STATIC_MULT_CACHE.get("okx_oi_state") or {}
+        oi_fetch_ok = bool(oi_state.get("ok"))
+        oi_err_reason = str(oi_state.get("err") or "")
+        oi_map = oi_state.get("oi_map") or {}
+        oi_ccy_map = oi_state.get("oi_ccy_map") or {}
+        oi_fetched_ms_cached = oi_state.get("ts_ms")
+        mk_map = _STATIC_MULT_CACHE.get("okx_mk_map") or {}
 
         # M2: Bulk OKX live funding rates & real settlement intervals via instId=ANY (cached 60s / retry 30s on empty)
         okx_f_ttl = 60.0 if _STATIC_MULT_CACHE.get("okx_funding_map") else 30.0
@@ -2058,16 +2194,9 @@ def _fetch_okx(proxy_url: str | None) -> dict[str, Any]:
             except Exception:
                 pass
         okx_f_map = _STATIC_MULT_CACHE.get("okx_funding_map") or {}
-
-        mk_map: dict[str, float] = {}
-        try:
-            mk_list = (c.get("https://www.okx.com/api/v5/public/mark-price?instType=SWAP", timeout=4.0).json() or {}).get("data", [])
-            mk_map = {str(x.get("instId") or ""): _f(x.get("markPx")) for x in mk_list if _f(x.get("markPx")) > 0}
-        except Exception:
-            pass
         tot_oi = sum(oi_map.values())
 
-        now_ms = int(time.time() * 1000)
+        now_ms = perp_fetched_ms
         for it in sw_list:
             iid = str(it.get("instId") or "")
             if not iid.endswith("-USDT-SWAP"):
@@ -2094,7 +2223,7 @@ def _fetch_okx(proxy_url: str | None) -> dict[str, Any]:
                 oi_coin = oi_ccy_map.get(iid, 0.0) * mult
                 if oi_coin <= 0 and oi_u > 0 and last_raw > 0:
                     oi_coin = oi_u / (last_raw / mult)
-                oi_ts_out: int | None = now_ms
+                oi_ts_out: int | None = oi_fetched_ms_cached or now_ms
             else:
                 oi_status = "missing"
                 oi_reason = oi_err_reason or "oi_contract_missing"
@@ -2139,47 +2268,55 @@ def _fetch_okx(proxy_url: str | None) -> dict[str, Any]:
                 mult,
             )
 
-        try:
-            sp_list = (c.get("https://www.okx.com/api/v5/market/tickers?instType=SPOT", timeout=4.0).json() or {}).get("data", [])
-            for it in sp_list:
-                iid = str(it.get("instId") or "")
-                if not iid.endswith("-USDT"):
-                    continue
-                last_raw = _f(it.get("last"))
-                qv = _f(it.get("volCcy24h"))
-                if last_raw <= 0 or qv <= 1000:
-                    continue
-                base = iid[:-5].upper()
-                bid_orig = _f(it.get("bidPx"))
-                ask_orig = _f(it.get("askPx"))
-                has_real_bbo = bid_orig > 0 and ask_orig > 0
-                bid_raw = bid_orig if bid_orig > 0 else last_raw
-                ask_raw = ask_orig if ask_orig > 0 else last_raw
-                open24 = _f(it.get("open24h"), last_raw)
-                src_ts = int(_f(it.get("ts")))
-                q_qual, q_reason = _evaluate_quote_quality(
-                    vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
-                    source_trade_ms=src_ts, now_ms=now_ms,
-                )
-                spot[base] = {
-                    "code": iid,
-                    "last": last_raw,
-                    "bid": bid_raw,
-                    "ask": ask_raw,
-                    "bidDepthU": _f(it.get("bidSz")) * bid_raw,
-                    "askDepthU": _f(it.get("askSz")) * ask_raw,
-                    "vol24hU": qv,
-                    "oiU": 0.0,
-                    "fundingPct": 0.0,
-                    "chgPct": ((last_raw - open24) / open24 * 100.0) if open24 > 0 else 0.0,
-                    "sourceTradeMs": src_ts or None,
-                    "fetchedAtMs": now_ms,
-                    "hasRealBbo": has_real_bbo,
-                    "quoteQuality": q_qual,
-                    "quoteQualityReason": q_reason,
-                }
-        except Exception:
-            pass
+        need_okx_spot = (time.time() - float(_STATIC_MULT_CACHE.get("okx_spot_ts", 0.0))) >= 3.0 or not _STATIC_MULT_CACHE.get("okx_spot_dict")
+        if need_okx_spot:
+            try:
+                sp_list = (c.get("https://www.okx.com/api/v5/market/tickers?instType=SPOT", timeout=3.5).json() or {}).get("data", [])
+                sp_now_ms = int(time.time() * 1000)
+                for it in sp_list:
+                    iid = str(it.get("instId") or "")
+                    if not iid.endswith("-USDT"):
+                        continue
+                    last_raw = _f(it.get("last"))
+                    qv = _f(it.get("volCcy24h"))
+                    if last_raw <= 0 or qv <= 1000:
+                        continue
+                    base = iid[:-5].upper()
+                    bid_orig = _f(it.get("bidPx"))
+                    ask_orig = _f(it.get("askPx"))
+                    has_real_bbo = bid_orig > 0 and ask_orig > 0
+                    bid_raw = bid_orig if bid_orig > 0 else last_raw
+                    ask_raw = ask_orig if ask_orig > 0 else last_raw
+                    open24 = _f(it.get("open24h"), last_raw)
+                    src_ts = int(_f(it.get("ts")))
+                    q_qual, q_reason = _evaluate_quote_quality(
+                        vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
+                        source_trade_ms=src_ts, now_ms=sp_now_ms,
+                    )
+                    spot[base] = {
+                        "code": iid,
+                        "last": last_raw,
+                        "bid": bid_raw,
+                        "ask": ask_raw,
+                        "bidDepthU": _f(it.get("bidSz")) * bid_raw,
+                        "askDepthU": _f(it.get("askSz")) * ask_raw,
+                        "vol24hU": qv,
+                        "oiU": 0.0,
+                        "fundingPct": 0.0,
+                        "chgPct": ((last_raw - open24) / open24 * 100.0) if open24 > 0 else 0.0,
+                        "sourceTradeMs": src_ts or None,
+                        "fetchedAtMs": sp_now_ms,
+                        "hasRealBbo": has_real_bbo,
+                        "quoteQuality": q_qual,
+                        "quoteQualityReason": q_reason,
+                    }
+                if spot:
+                    _STATIC_MULT_CACHE["okx_spot_dict"] = spot
+                    _STATIC_MULT_CACHE["okx_spot_ts"] = time.time()
+            except Exception:
+                pass
+        if not spot:
+            spot = dict(_STATIC_MULT_CACHE.get("okx_spot_dict") or {})
     return {"venue": "okx", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs}}
 
 
@@ -2187,9 +2324,9 @@ def _fetch_bybit(proxy_url: str | None) -> dict[str, Any]:
     perp: dict[str, dict[str, Any]] = {}
     spot: dict[str, dict[str, Any]] = {}
     tot_vol, tot_oi, pairs = 0.0, 0.0, 0
-    now_ms = int(time.time() * 1000)
-    with _make_client(proxy_url, timeout=5.0) as c:
-        lin_list = ((c.get("https://api.bybit.com/v5/market/tickers?category=linear").json() or {}).get("result") or {}).get("list", [])
+    with _make_client(proxy_url, timeout=4.5) as c:
+        lin_list = ((c.get("https://api.bybit.com/v5/market/tickers?category=linear", timeout=2.5).json() or {}).get("result") or {}).get("list", [])
+        now_ms = int(time.time() * 1000)
         for it in lin_list:
             sym = str(it.get("symbol") or "")
             if not sym.endswith("USDT"):
@@ -2267,44 +2404,52 @@ def _fetch_bybit(proxy_url: str | None) -> dict[str, Any]:
                 mult,
             )
 
-        try:
-            sp_list = ((c.get("https://api.bybit.com/v5/market/tickers?category=spot", timeout=4.0).json() or {}).get("result") or {}).get("list", [])
-            for it in sp_list:
-                sym = str(it.get("symbol") or "")
-                if not sym.endswith("USDT"):
-                    continue
-                last_raw = _f(it.get("lastPrice"))
-                qv = _f(it.get("turnover24h"))
-                if last_raw <= 0 or qv <= 1000:
-                    continue
-                base = sym[:-4].upper()
-                bid_orig = _f(it.get("bid1Price"))
-                ask_orig = _f(it.get("ask1Price"))
-                has_real_bbo = bid_orig > 0 and ask_orig > 0
-                bid_raw = bid_orig if bid_orig > 0 else last_raw
-                ask_raw = ask_orig if ask_orig > 0 else last_raw
-                q_qual, q_reason = _evaluate_quote_quality(
-                    vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
-                    source_trade_ms=0, now_ms=now_ms,
-                )
-                spot[base] = {
-                    "code": sym,
-                    "last": last_raw,
-                    "bid": bid_raw,
-                    "ask": ask_raw,
-                    "bidDepthU": _f(it.get("bid1Size")) * bid_raw,
-                    "askDepthU": _f(it.get("ask1Size")) * ask_raw,
-                    "vol24hU": qv,
-                    "oiU": 0.0,
-                    "fundingPct": 0.0,
-                    "chgPct": _f(it.get("price24hPcnt")) * 100.0,
-                    "fetchedAtMs": now_ms,
-                    "hasRealBbo": has_real_bbo,
-                    "quoteQuality": q_qual,
-                    "quoteQualityReason": q_reason,
-                }
-        except Exception:
-            pass
+        need_bb_spot = (time.time() - float(_STATIC_MULT_CACHE.get("bybit_spot_ts", 0.0))) >= 3.0 or not _STATIC_MULT_CACHE.get("bybit_spot_dict")
+        if need_bb_spot:
+            try:
+                sp_list = ((c.get("https://api.bybit.com/v5/market/tickers?category=spot", timeout=3.5).json() or {}).get("result") or {}).get("list", [])
+                sp_now_ms = int(time.time() * 1000)
+                for it in sp_list:
+                    sym = str(it.get("symbol") or "")
+                    if not sym.endswith("USDT"):
+                        continue
+                    last_raw = _f(it.get("lastPrice"))
+                    qv = _f(it.get("turnover24h"))
+                    if last_raw <= 0 or qv <= 1000:
+                        continue
+                    base = sym[:-4].upper()
+                    bid_orig = _f(it.get("bid1Price"))
+                    ask_orig = _f(it.get("ask1Price"))
+                    has_real_bbo = bid_orig > 0 and ask_orig > 0
+                    bid_raw = bid_orig if bid_orig > 0 else last_raw
+                    ask_raw = ask_orig if ask_orig > 0 else last_raw
+                    q_qual, q_reason = _evaluate_quote_quality(
+                        vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
+                        source_trade_ms=0, now_ms=sp_now_ms,
+                    )
+                    spot[base] = {
+                        "code": sym,
+                        "last": last_raw,
+                        "bid": bid_raw,
+                        "ask": ask_raw,
+                        "bidDepthU": _f(it.get("bid1Size")) * bid_raw,
+                        "askDepthU": _f(it.get("ask1Size")) * ask_raw,
+                        "vol24hU": qv,
+                        "oiU": 0.0,
+                        "fundingPct": 0.0,
+                        "chgPct": _f(it.get("price24hPcnt")) * 100.0,
+                        "fetchedAtMs": sp_now_ms,
+                        "hasRealBbo": has_real_bbo,
+                        "quoteQuality": q_qual,
+                        "quoteQualityReason": q_reason,
+                    }
+                if spot:
+                    _STATIC_MULT_CACHE["bybit_spot_dict"] = spot
+                    _STATIC_MULT_CACHE["bybit_spot_ts"] = time.time()
+            except Exception:
+                pass
+        if not spot:
+            spot = dict(_STATIC_MULT_CACHE.get("bybit_spot_dict") or {})
     return {"venue": "bybit", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs}}
 
 
@@ -2477,7 +2622,8 @@ def _fetch_bitget(proxy_url: str | None) -> dict[str, Any]:
         bg_fi_map = _STATIC_MULT_CACHE.get("bitget_funding_interval") or {}
         bg_nf_map = _STATIC_MULT_CACHE.get("bitget_next_funding") or {}
 
-        fut_list = (c.get("https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES").json() or {}).get("data", []) or []
+        fut_list = (c.get("https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES", timeout=2.5).json() or {}).get("data", []) or []
+        now_ms = int(time.time() * 1000)
         for it in fut_list:
             sym = str(it.get("symbol") or "")
             if not sym.endswith("USDT"):
@@ -2544,46 +2690,54 @@ def _fetch_bitget(proxy_url: str | None) -> dict[str, Any]:
                 mult,
             )
 
-        try:
-            sp_list = (c.get("https://api.bitget.com/api/v2/spot/market/tickers", timeout=4.0).json() or {}).get("data", []) or []
-            for it in sp_list:
-                sym = str(it.get("symbol") or "")
-                if not sym.endswith("USDT"):
-                    continue
-                last_raw = _f(it.get("lastPr"))
-                qv = _f(it.get("usdtVolume") or it.get("quoteVolume"))
-                if last_raw <= 0 or qv <= 1000:
-                    continue
-                base = sym[:-4].upper()
-                bid_orig = _f(it.get("bidPr"))
-                ask_orig = _f(it.get("askPr"))
-                has_real_bbo = bid_orig > 0 and ask_orig > 0
-                bid_raw = bid_orig if bid_orig > 0 else last_raw
-                ask_raw = ask_orig if ask_orig > 0 else last_raw
-                src_ts = int(_f(it.get("ts")))
-                q_qual, q_reason = _evaluate_quote_quality(
-                    vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
-                    source_trade_ms=src_ts, now_ms=now_ms,
-                )
-                spot[base] = {
-                    "code": sym,
-                    "last": last_raw,
-                    "bid": bid_raw,
-                    "ask": ask_raw,
-                    "bidDepthU": _f(it.get("bidSz")) * bid_raw,
-                    "askDepthU": _f(it.get("askSz")) * ask_raw,
-                    "vol24hU": qv,
-                    "oiU": 0.0,
-                    "fundingPct": 0.0,
-                    "chgPct": _f(it.get("change24h")) * 100.0,
-                    "sourceTradeMs": src_ts or None,
-                    "fetchedAtMs": now_ms,
-                    "hasRealBbo": has_real_bbo,
-                    "quoteQuality": q_qual,
-                    "quoteQualityReason": q_reason,
-                }
-        except Exception:
-            pass
+        need_bg_spot = (time.time() - float(_STATIC_MULT_CACHE.get("bitget_spot_ts", 0.0))) >= 3.0 or not _STATIC_MULT_CACHE.get("bitget_spot_dict")
+        if need_bg_spot:
+            try:
+                sp_list = (c.get("https://api.bitget.com/api/v2/spot/market/tickers", timeout=3.5).json() or {}).get("data", []) or []
+                sp_now_ms = int(time.time() * 1000)
+                for it in sp_list:
+                    sym = str(it.get("symbol") or "")
+                    if not sym.endswith("USDT"):
+                        continue
+                    last_raw = _f(it.get("lastPr"))
+                    qv = _f(it.get("usdtVolume") or it.get("quoteVolume"))
+                    if last_raw <= 0 or qv <= 1000:
+                        continue
+                    base = sym[:-4].upper()
+                    bid_orig = _f(it.get("bidPr"))
+                    ask_orig = _f(it.get("askPr"))
+                    has_real_bbo = bid_orig > 0 and ask_orig > 0
+                    bid_raw = bid_orig if bid_orig > 0 else last_raw
+                    ask_raw = ask_orig if ask_orig > 0 else last_raw
+                    src_ts = int(_f(it.get("ts")))
+                    q_qual, q_reason = _evaluate_quote_quality(
+                        vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
+                        source_trade_ms=src_ts, now_ms=sp_now_ms,
+                    )
+                    spot[base] = {
+                        "code": sym,
+                        "last": last_raw,
+                        "bid": bid_raw,
+                        "ask": ask_raw,
+                        "bidDepthU": _f(it.get("bidSz")) * bid_raw,
+                        "askDepthU": _f(it.get("askSz")) * ask_raw,
+                        "vol24hU": qv,
+                        "oiU": 0.0,
+                        "fundingPct": 0.0,
+                        "chgPct": _f(it.get("change24h")) * 100.0,
+                        "sourceTradeMs": src_ts or None,
+                        "fetchedAtMs": sp_now_ms,
+                        "hasRealBbo": has_real_bbo,
+                        "quoteQuality": q_qual,
+                        "quoteQualityReason": q_reason,
+                    }
+                if spot:
+                    _STATIC_MULT_CACHE["bitget_spot_dict"] = spot
+                    _STATIC_MULT_CACHE["bitget_spot_ts"] = time.time()
+            except Exception:
+                pass
+        if not spot:
+            spot = dict(_STATIC_MULT_CACHE.get("bitget_spot_dict") or {})
     return {"venue": "bitget", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs}}
 
 
@@ -2745,12 +2899,16 @@ def _fetch_mexc(proxy_url: str | None) -> dict[str, Any]:
         mx_fi_map = _STATIC_MULT_CACHE.get("mexc_funding_interval") or {}
         mx_nf_map = _STATIC_MULT_CACHE.get("mexc_next_funding") or {}
 
-        for dom in ("https://contract.mexc.fm", "https://contract.mexc.co", "https://contract.mexc.com"):
+        pref_perp_dom = str(_STATIC_MULT_CACHE.get("mexc_perp_dom") or ("https://contract.mexc.com" if proxy_url else "https://contract.mexc.fm"))
+        perp_dom_order = [pref_perp_dom] + [d for d in ("https://contract.mexc.com", "https://contract.mexc.fm", "https://contract.mexc.co") if d != pref_perp_dom]
+        for dom in perp_dom_order:
             try:
-                resp = c.get(f"{dom}/api/v1/contract/ticker")
+                resp = c.get(f"{dom}/api/v1/contract/ticker", timeout=2.5)
                 if resp.status_code != 200:
                     continue
+                _STATIC_MULT_CACHE["mexc_perp_dom"] = dom
                 fut_list = (resp.json() or {}).get("data", []) or []
+                now_ms = int(time.time() * 1000)
                 for it in fut_list:
                     sym = str(it.get("symbol") or "")
                     if not sym.endswith("_USDT"):
@@ -2822,57 +2980,68 @@ def _fetch_mexc(proxy_url: str | None) -> dict[str, Any]:
             except Exception:
                 continue
 
-        try:
-            sp_24 = []
-            for sp_dom in ("https://api.mexc.fm", "https://api.mexc.com"):
-                try:
-                    sp_24 = c.get(f"{sp_dom}/api/v3/ticker/24hr", timeout=4.0).json() or []
-                    if sp_24:
-                        break
-                except Exception:
-                    continue
-            for it in sp_24:
-                sym = str(it.get("symbol") or "")
-                if not sym.endswith("USDT"):
-                    continue
-                last_raw = _f(it.get("lastPrice"))
-                qv = _f(it.get("quoteVolume"))
-                if last_raw <= 0 or qv <= 1000:
-                    continue
-                base = sym[:-4].upper()
-                bid_raw = _f(it.get("bidPrice"), -1.0)
-                ask_raw = _f(it.get("askPrice"), -1.0)
-                if (bid_raw == 0.0 and ask_raw == 0.0) and ("bidPrice" in it or "askPrice" in it):
-                    continue
-                has_real_bbo = bid_raw > 0 and ask_raw > 0
-                if bid_raw <= 0:
-                    bid_raw = last_raw
-                if ask_raw <= 0:
-                    ask_raw = last_raw
-                src_ts = int(_f(it.get("closeTime")))
-                q_qual, q_reason = _evaluate_quote_quality(
-                    vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
-                    source_trade_ms=src_ts, now_ms=now_ms,
-                )
-                spot[base] = {
-                    "code": sym,
-                    "last": last_raw,
-                    "bid": bid_raw,
-                    "ask": ask_raw,
-                    "bidDepthU": _f(it.get("bidQty"), 5.0) * bid_raw,
-                    "askDepthU": _f(it.get("askQty"), 5.0) * ask_raw,
-                    "vol24hU": qv,
-                    "oiU": 0.0,
-                    "fundingPct": 0.0,
-                    "chgPct": _f(it.get("priceChangePercent")) * 100.0 if abs(_f(it.get("priceChangePercent"))) < 2 else _f(it.get("priceChangePercent")),
-                    "sourceTradeMs": src_ts or None,
-                    "fetchedAtMs": now_ms,
-                    "hasRealBbo": has_real_bbo,
-                    "quoteQuality": q_qual,
-                    "quoteQualityReason": q_reason,
-                }
-        except Exception:
-            pass
+        need_mx_spot = (time.time() - float(_STATIC_MULT_CACHE.get("mexc_spot_ts", 0.0))) >= 4.0 or not _STATIC_MULT_CACHE.get("mexc_spot_dict")
+        if need_mx_spot:
+            try:
+                sp_24 = []
+                pref_sp_dom = str(_STATIC_MULT_CACHE.get("mexc_spot_dom") or ("https://api.mexc.com" if proxy_url else "https://api.mexc.fm"))
+                sp_dom_order = [pref_sp_dom] + [d for d in ("https://api.mexc.com", "https://api.mexc.fm") if d != pref_sp_dom]
+                for sp_dom in sp_dom_order:
+                    try:
+                        sp_24 = c.get(f"{sp_dom}/api/v3/ticker/24hr", timeout=3.5).json() or []
+                        if sp_24:
+                            _STATIC_MULT_CACHE["mexc_spot_dom"] = sp_dom
+                            break
+                    except Exception:
+                        continue
+                sp_now_ms = int(time.time() * 1000)
+                for it in sp_24:
+                    sym = str(it.get("symbol") or "")
+                    if not sym.endswith("USDT"):
+                        continue
+                    last_raw = _f(it.get("lastPrice"))
+                    qv = _f(it.get("quoteVolume"))
+                    if last_raw <= 0 or qv <= 1000:
+                        continue
+                    base = sym[:-4].upper()
+                    bid_raw = _f(it.get("bidPrice"), -1.0)
+                    ask_raw = _f(it.get("askPrice"), -1.0)
+                    if (bid_raw == 0.0 and ask_raw == 0.0) and ("bidPrice" in it or "askPrice" in it):
+                        continue
+                    has_real_bbo = bid_raw > 0 and ask_raw > 0
+                    if bid_raw <= 0:
+                        bid_raw = last_raw
+                    if ask_raw <= 0:
+                        ask_raw = last_raw
+                    src_ts = int(_f(it.get("closeTime")))
+                    q_qual, q_reason = _evaluate_quote_quality(
+                        vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
+                        source_trade_ms=src_ts, now_ms=sp_now_ms,
+                    )
+                    spot[base] = {
+                        "code": sym,
+                        "last": last_raw,
+                        "bid": bid_raw,
+                        "ask": ask_raw,
+                        "bidDepthU": _f(it.get("bidQty"), 5.0) * bid_raw,
+                        "askDepthU": _f(it.get("askQty"), 5.0) * ask_raw,
+                        "vol24hU": qv,
+                        "oiU": 0.0,
+                        "fundingPct": 0.0,
+                        "chgPct": _f(it.get("priceChangePercent")) * 100.0 if abs(_f(it.get("priceChangePercent"))) < 2 else _f(it.get("priceChangePercent")),
+                        "sourceTradeMs": src_ts or None,
+                        "fetchedAtMs": sp_now_ms,
+                        "hasRealBbo": has_real_bbo,
+                        "quoteQuality": q_qual,
+                        "quoteQualityReason": q_reason,
+                    }
+                if spot:
+                    _STATIC_MULT_CACHE["mexc_spot_dict"] = spot
+                    _STATIC_MULT_CACHE["mexc_spot_ts"] = time.time()
+            except Exception:
+                pass
+        if not spot:
+            spot = dict(_STATIC_MULT_CACHE.get("mexc_spot_dict") or {})
     return {"venue": "mexc", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs or len(spot)}}
 
 
@@ -3460,28 +3629,35 @@ def _fetch_aster(proxy_url: str | None) -> dict[str, Any]:
     tot_vol, tot_oi, pairs = 0.0, 0.0, 0
     now = time.time()
     now_ms = int(now * 1000)
-    with _make_client(proxy_url, timeout=7.0) as c:
-        if (now - _STATIC_MULT_CACHE.get("aster_market_ts", 0.0)) > 15.0 or not _STATIC_MULT_CACHE.get("aster_t24_list"):
+    with _make_client(proxy_url, timeout=4.5) as c:
+        need_ast_heavy = (now - _STATIC_MULT_CACHE.get("aster_market_ts", 0.0)) > 10.0 or not _STATIC_MULT_CACHE.get("aster_t24_list")
+        need_ast_bbo = need_ast_heavy or (now - _STATIC_MULT_CACHE.get("aster_bt_ts", 0.0)) >= 0.65 or not _STATIC_MULT_CACHE.get("aster_bt_map")
+        if need_ast_bbo:
             try:
-                t24_r = c.get("https://fapi.asterdex.com/fapi/v1/ticker/24hr", timeout=6.0)
-                pm_r = c.get("https://fapi.asterdex.com/fapi/v1/premiumIndex", timeout=6.0)
-                bt_r = c.get("https://fapi.asterdex.com/fapi/v1/ticker/bookTicker", timeout=5.0)
-                if t24_r.status_code == 200:
-                    arr = t24_r.json() or []
-                    if isinstance(arr, list) and arr:
-                        _STATIC_MULT_CACHE["aster_t24_list"] = arr
-                        _STATIC_MULT_CACHE["aster_market_ts"] = now
-                if pm_r.status_code == 200:
-                    parr = pm_r.json() or []
-                    if isinstance(parr, list) and parr:
-                        _STATIC_MULT_CACHE["aster_pm_map"] = {
-                            str(x.get("symbol") or ""): x for x in parr if isinstance(x, dict) and x.get("symbol")
-                        }
+                bt_r = c.get("https://fapi.asterdex.com/fapi/v1/ticker/bookTicker", timeout=2.5)
                 if bt_r.status_code == 200:
                     barr = bt_r.json() or []
                     if isinstance(barr, list) and barr:
                         _STATIC_MULT_CACHE["aster_bt_map"] = {
                             str(x.get("symbol") or ""): x for x in barr if isinstance(x, dict) and x.get("symbol")
+                        }
+                        _STATIC_MULT_CACHE["aster_bt_ts"] = time.time()
+            except Exception:
+                pass
+        if need_ast_heavy:
+            try:
+                t24_r = c.get("https://fapi.asterdex.com/fapi/v1/ticker/24hr", timeout=4.0)
+                pm_r = c.get("https://fapi.asterdex.com/fapi/v1/premiumIndex", timeout=4.0)
+                if t24_r.status_code == 200:
+                    arr = t24_r.json() or []
+                    if isinstance(arr, list) and arr:
+                        _STATIC_MULT_CACHE["aster_t24_list"] = arr
+                        _STATIC_MULT_CACHE["aster_market_ts"] = time.time()
+                if pm_r.status_code == 200:
+                    parr = pm_r.json() or []
+                    if isinstance(parr, list) and parr:
+                        _STATIC_MULT_CACHE["aster_pm_map"] = {
+                            str(x.get("symbol") or ""): x for x in parr if isinstance(x, dict) and x.get("symbol")
                         }
             except Exception:
                 pass
@@ -3489,8 +3665,11 @@ def _fetch_aster(proxy_url: str | None) -> dict[str, Any]:
         t24_list = _STATIC_MULT_CACHE.get("aster_t24_list") or []
         pm_map = _STATIC_MULT_CACHE.get("aster_pm_map") or {}
         bt_map = _STATIC_MULT_CACHE.get("aster_bt_map") or {}
-        aster_fetched_ms = int(float(_STATIC_MULT_CACHE.get("aster_market_ts", now)) * 1000)
-        if not t24_list or (now - _STATIC_MULT_CACHE.get("aster_market_ts", 0.0)) > 60.0:
+        ast_bt_ts = float(_STATIC_MULT_CACHE.get("aster_bt_ts", 0.0))
+        ast_mkt_ts = float(_STATIC_MULT_CACHE.get("aster_market_ts", now))
+        aster_fetched_ms = int(max(ast_bt_ts, ast_mkt_ts) * 1000)
+        ast_bbo_newer = ast_bt_ts > ast_mkt_ts
+        if not t24_list or (now - ast_mkt_ts) > 60.0:
             return {"venue": "aster", "perp": {}, "spot": {}, "totals": {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}}
 
         # M2: Bulk Aster funding intervals (/fapi/v1/fundingInfo, 768 contracts in 1 call, 15m TTL)
@@ -3565,34 +3744,39 @@ def _fetch_aster(proxy_url: str | None) -> dict[str, Any]:
             raw_targets = missing_focus[:10]
 
         if raw_targets:
-            ast_deadline = time.monotonic() + 6.0
+            def _run_ast_oi_bg(targets_snap: list[str] = list(raw_targets), wrap_snap: bool = wrapped_ast) -> None:
+                ast_deadline = time.monotonic() + 6.0
 
-            def _one_ast_oi(rs: str) -> tuple[str, float | None, bool, str]:
-                if time.monotonic() >= ast_deadline:
-                    return rs, None, False, "__skip__"
-                try:
-                    resp = c.get(f"https://fapi.asterdex.com/fapi/v1/openInterest?symbol={rs}", timeout=2.5)
-                    if resp.status_code != 200:
-                        return rs, None, False, f"http_{resp.status_code}"
-                    j = resp.json() or {}
-                    if j.get("openInterest") is None:
-                        return rs, None, False, "empty_field"
-                    return rs, _f(j.get("openInterest")), True, ""
-                except Exception as exc:
-                    return rs, None, False, type(exc).__name__
+                def _one_ast_oi(rs: str) -> tuple[str, float | None, bool, str]:
+                    if time.monotonic() >= ast_deadline:
+                        return rs, None, False, "__skip__"
+                    try:
+                        with _make_client(proxy_url, timeout=2.5) as oc:
+                            resp = oc.get(f"https://fapi.asterdex.com/fapi/v1/openInterest?symbol={rs}", timeout=2.2)
+                        if resp.status_code != 200:
+                            return rs, None, False, f"http_{resp.status_code}"
+                        j = resp.json() or {}
+                        if j.get("openInterest") is None:
+                            return rs, None, False, "empty_field"
+                        return rs, _f(j.get("openInterest")), True, ""
+                    except Exception as exc:
+                        return rs, None, False, type(exc).__name__
 
-            with ThreadPoolExecutor(max_workers=4) as oi_pool:
-                for rs_k, oi_v, oi_ok, oi_err in oi_pool.map(_one_ast_oi, raw_targets):
-                    if oi_err != "__skip__":
-                        _write_oi_cache(_STATIC_MULT_CACHE["aster_oi"], rs_k, oi_v, now, oi_ok, oi_err)
-            if wrapped_ast:
-                _STATIC_MULT_CACHE["aster_sweep_rounds"] = int(_STATIC_MULT_CACHE.get("aster_sweep_rounds", 0)) + 1
+                ts_ast_oi = time.time()
+                with ThreadPoolExecutor(max_workers=4) as oi_pool:
+                    for rs_k, oi_v, oi_ok, oi_err in oi_pool.map(_one_ast_oi, targets_snap):
+                        if oi_err != "__skip__":
+                            _write_oi_cache(_STATIC_MULT_CACHE["aster_oi"], rs_k, oi_v, ts_ast_oi, oi_ok, oi_err)
+                if wrap_snap:
+                    _STATIC_MULT_CACHE["aster_sweep_rounds"] = int(_STATIC_MULT_CACHE.get("aster_sweep_rounds", 0)) + 1
+
+            _spawn_async_oi_sweep("aster", _run_ast_oi_bg)
 
         for it in usdt_list:
             code = str(it["symbol"])
-            last_raw = _f(it.get("lastPrice"))
+            last_t24 = _f(it.get("lastPrice"))
             qv = _f(it.get("quoteVolume"))
-            if last_raw <= 0 or qv <= 1000:
+            if last_t24 <= 0 or qv <= 1000:
                 continue
             tot_vol += qv
             pairs += 1
@@ -3602,6 +3786,7 @@ def _fetch_aster(proxy_url: str | None) -> dict[str, Any]:
             bid_orig = _f(bt.get("bidPrice"))
             ask_orig = _f(bt.get("askPrice"))
             has_real_bbo = bid_orig > 0 and ask_orig > 0 and bid_orig <= ask_orig * 1.15
+            last_raw = ((bid_orig + ask_orig) * 0.5) if (ast_bbo_newer and has_real_bbo) else last_t24
             bid_raw = bid_orig if bid_orig > 0 else last_raw
             ask_raw = ask_orig if ask_orig > 0 else last_raw
             mark_raw = _f(pm.get("markPrice"), last_raw)
@@ -3911,63 +4096,100 @@ def _refresh_radar_once() -> None:
         _refresh_radar_once_unlocked()
 
 
-_RADAR_FETCH_POOL = ThreadPoolExecutor(max_workers=14, thread_name_prefix="radar-venue")
-_RADAR_INFLIGHT: dict[str, Future[dict[str, Any]]] = {}
+_RADAR_FETCH_POOL = ThreadPoolExecutor(max_workers=15, thread_name_prefix="radar-venue")
+_RADAR_INFLIGHT: dict[str, Future[Any]] = {}
 _RADAR_INFLIGHT_LOCK = threading.Lock()
+_SECONDARY_LAST_DISPATCH_MONO = 0.0
+_LAST_ALERT_EVAL_MONO = 0.0
 
 
 def _refresh_radar_once_unlocked() -> None:
+    """Decoupled fast-lane refresh: 7 primary venues tick every ~1s without waiting for slow secondary venues."""
+    global _SECONDARY_LAST_DISPATCH_MONO, _LAST_ALERT_EVAL_MONO
     _load_persisted_polling_oi_cache()
     s = get_settings()
     proxy_url = s.crypto_proxy_url
-    fetchers = [
+    is_cold_boot = _FULL_STATE["ts_utc_ms"] == 0
+    now_mono = time.monotonic()
+
+    primary_fetchers = [
         _fetch_binance,
         _fetch_okx,
         _fetch_bybit,
-        _fetch_gate,
         _fetch_bitget,
-        _fetch_kucoin,
         _fetch_mexc,
+        _fetch_hyperliquid,
+        _fetch_aster,
+    ]
+    secondary_fetchers = [
+        _fetch_gate,
+        _fetch_kucoin,
         _fetch_bingx,
         _fetch_htx,
-        _fetch_aster,
-        _fetch_hyperliquid,
         _fetch_coinbase,
         _fetch_deribit,
         _fetch_dydx,
     ]
-    results: dict[str, dict[str, Any]] = {}
-    fut_map: dict[Future[dict[str, Any]], str] = {}
+
+    dispatch_secondary = is_cold_boot or (now_mono - _SECONDARY_LAST_DISPATCH_MONO) >= 8.0
+    if dispatch_secondary:
+        _SECONDARY_LAST_DISPATCH_MONO = now_mono
+
+    primary_futs: dict[Future[Any], str] = {}
+    all_futs: dict[Future[Any], str] = {}
     with _RADAR_INFLIGHT_LOCK:
-        for fn in fetchers:
+        for fn in primary_fetchers:
             name = fn.__name__
             existing = _RADAR_INFLIGHT.get(name)
             if existing is not None and not existing.done():
-                fut_map[existing] = name
-                continue
-            fut = _RADAR_FETCH_POOL.submit(fn, proxy_url)
-            _RADAR_INFLIGHT[name] = fut
-            fut_map[fut] = name
+                fut = existing
+            else:
+                fut = _RADAR_FETCH_POOL.submit(fn, proxy_url)
+                _RADAR_INFLIGHT[name] = fut
+            primary_futs[fut] = name
+            all_futs[fut] = name
 
-    done_futs, pending_futs = cf_wait(list(fut_map.keys()), timeout=12.0)
+        for fn in secondary_fetchers:
+            name = fn.__name__
+            existing = _RADAR_INFLIGHT.get(name)
+            if existing is not None:
+                all_futs[existing] = name
+            elif dispatch_secondary:
+                fut = _RADAR_FETCH_POOL.submit(fn, proxy_url)
+                _RADAR_INFLIGHT[name] = fut
+                all_futs[fut] = name
+
+        # DEX AMM also runs asynchronously off the critical path
+        dex_existing = _RADAR_INFLIGHT.get("_dex_amm")
+        if dex_existing is None and (is_cold_boot or (time.time() - _DEX_CACHE["ts"]) >= 40.0):
+            _RADAR_INFLIGHT["_dex_amm"] = _RADAR_FETCH_POOL.submit(_fetch_dex_amm_cached, proxy_url)
+
+    # Fast-lane wait: max 1.35s on normal ticks (8.0s once on initial cold boot) — never stalled 12s by stragglers!
+    wait_budget = 8.0 if is_cold_boot else 1.35
+    cf_wait(list(primary_futs.keys()), timeout=wait_budget)
+
+    results: dict[str, dict[str, Any]] = {}
+    harvested_dex: list[dict[str, Any]] | None = None
     with _RADAR_INFLIGHT_LOCK:
-        for fut in done_futs:
-            name = fut_map[fut]
-            if _RADAR_INFLIGHT.get(name) is fut:
-                _RADAR_INFLIGHT.pop(name, None)
-    for fut in done_futs:
-        name = fut_map[fut]
-        try:
-            res = fut.result()
-            if isinstance(res, dict) and res.get("venue"):
-                results[res["venue"]] = res
-        except Exception as exc:
-            logger.warning("Live venue fetch error (%s): %s", name, exc)
-    if pending_futs:
-        timed_out = sorted(fut_map[fut] for fut in pending_futs)
-        logger.warning("Live radar cycle timed out after 12s waiting for (reusing inflight): %s", ", ".join(timed_out))
+        for fut, name in list(all_futs.items()):
+            if fut.done():
+                if _RADAR_INFLIGHT.get(name) is fut:
+                    _RADAR_INFLIGHT.pop(name, None)
+                try:
+                    res = fut.result()
+                    if isinstance(res, dict) and res.get("venue"):
+                        results[res["venue"]] = res
+                except Exception as exc:
+                    logger.debug("Live venue fetch error (%s): %s", name, exc)
 
-    _fill_from_nas_radar(results)
+        dex_fut = _RADAR_INFLIGHT.get("_dex_amm")
+        if dex_fut is not None and dex_fut.done():
+            _RADAR_INFLIGHT.pop("_dex_amm", None)
+            try:
+                harvested_dex = dex_fut.result()
+            except Exception:
+                harvested_dex = None
+
     now_m = time.monotonic()
     for v in VENUE_META:
         vid = v["id"]
@@ -3977,7 +4199,6 @@ def _refresh_radar_once_unlocked() -> None:
         cur_perp = cur.get("perp") or {}
         cur_spot = cur.get("spot") or {}
         cur_totals = cur.get("totals") or {"vol24hU": 0.0, "oiU": 0.0, "pairs": 0}
-        # Evaluate perp & spot grace independently so a spot outage never wipes perp (or vice versa, N20)
         if cur_perp:
             _LAST_GOOD_VENUE_PERP[vid] = (now_m, cur_perp, cur_totals)
         else:
@@ -3992,7 +4213,10 @@ def _refresh_radar_once_unlocked() -> None:
             if prev_s and (now_m - prev_s[0]) <= _VENUE_GRACE_SEC:
                 cur_spot = prev_s[1]
         results[vid] = {"venue": vid, "perp": cur_perp, "spot": cur_spot, "totals": cur_totals}
-    for dex_res in _fetch_dex_amm_cached(proxy_url):
+
+    if is_cold_boot:
+        _fill_from_nas_radar(results)
+    for dex_res in (harvested_dex or _DEX_CACHE.get("items") or []):
         results[dex_res["venue"]] = dex_res
 
     all_perp: dict[str, dict[str, Any]] = {}
@@ -4038,17 +4262,24 @@ def _refresh_radar_once_unlocked() -> None:
 
     alias_to_canon, canon_aliases, tradfi_syms, merge_excluded = _unify_cross_exchange_aliases(all_perp, all_spot)
 
-    try:
-        stable_rows, active_alerts = evaluate_market_alerts(
-            all_perp=all_perp,
-            all_spot=all_spot,
-            watchlist=get_watchlist(),
-            stable_meta=STABLECOIN_META,
-            core_syms=set(CORE_COIN_MAP.keys()),
-        )
-    except Exception as exc:
-        logger.warning("Alert evaluation error: %s", exc)
-        stable_rows, active_alerts = [], []
+    # Throttle heavy 4-tier Feishu alert evaluation to every 3.0s so 1s price ticks stay ultra-light
+    if is_cold_boot or (now_mono - _LAST_ALERT_EVAL_MONO) >= 3.0:
+        _LAST_ALERT_EVAL_MONO = now_mono
+        try:
+            stable_rows, active_alerts = evaluate_market_alerts(
+                all_perp=all_perp,
+                all_spot=all_spot,
+                watchlist=get_watchlist(),
+                stable_meta=STABLECOIN_META,
+                core_syms=set(CORE_COIN_MAP.keys()),
+            )
+        except Exception as exc:
+            logger.warning("Alert evaluation error: %s", exc)
+            stable_rows = list(_FULL_STATE.get("stable_monitor") or [])
+            active_alerts = list(_FULL_STATE.get("active_alerts") or [])
+    else:
+        stable_rows = list(_FULL_STATE.get("stable_monitor") or [])
+        active_alerts = list(_FULL_STATE.get("active_alerts") or [])
 
     with _CACHE_LOCK:
         _FULL_STATE["ts_utc_ms"] = int(time.time() * 1000)
@@ -4076,7 +4307,7 @@ def _bg_loop() -> None:
             _WAKE_EVENT.wait(timeout=20.0)
             _WAKE_EVENT.clear()
         else:
-            time.sleep(2.5)
+            time.sleep(0.55)
 
 
 def ensure_radar_bg_started(touch_viewer: bool = True) -> None:
@@ -4405,6 +4636,11 @@ def get_live_radar_snapshot(extra_syms: list[str] | None = None, mode: str = "sc
         venue_totals = _FULL_STATE["venue_totals"]
         stable_mon = list(_FULL_STATE.get("stable_monitor") or [])
         act_alerts = list(_FULL_STATE.get("active_alerts") or [])
+        canon_aliases = dict(_FULL_STATE.get("canon_aliases") or {})
+
+    static_rev_aliases: dict[str, set[str]] = {}
+    for src_a, dst_c in CANONICAL_SYMBOL_ALIASES.items():
+        static_rev_aliases.setdefault(dst_c, set()).add(src_a)
 
     usdc_usdt_rate = get_usdc_usdt_rate(all_spot)
     mode_norm = "core" if str(mode or "").strip().lower() == "core" else "scan"
@@ -4454,7 +4690,11 @@ def get_live_radar_snapshot(extra_syms: list[str] | None = None, mode: str = "sc
             s_tagged = raw_s
 
         px = ref_perp_px or _sample_price_for(sym, {sym: kept_p}, {sym: kept_s})
-        coins_out.append(_coin_meta_for(sym, px))
+        c_meta = dict(_coin_meta_for(sym, px))
+        merged_al = sorted((static_rev_aliases.get(sym) or set()) | {str(a).upper() for a in (canon_aliases.get(sym) or []) if a})
+        if merged_al:
+            c_meta["aliases"] = merged_al
+        coins_out.append(c_meta)
         perp_out[sym] = p_tagged
         spot_out[sym] = s_tagged
 
@@ -5018,7 +5258,22 @@ def get_watchlist_and_dossier(syms: list[str] | None = None, focus_sym: str = ""
             slim = {k: v for k, v in merged.items() if k not in ("sparkline_30d", "live_perp_quotes", "live_spot_quotes")}
             rows.insert(0 if clean_wl[0] == sym else len(rows), slim)
 
-    # Preserve exact clean_wl order for Watchlist rows
+    # Preserve exact clean_wl order for Watchlist rows and attach aliases for local t3-search
+    static_rev_aliases_wl: dict[str, set[str]] = {}
+    for src_a, dst_c in CANONICAL_SYMBOL_ALIASES.items():
+        static_rev_aliases_wl.setdefault(dst_c, set()).add(src_a)
+    with _CACHE_LOCK:
+        live_canon_al = dict(_FULL_STATE.get("canon_aliases") or {})
+    for r in rows:
+        rs = r.get("sym") or ""
+        als = sorted((static_rev_aliases_wl.get(rs) or set()) | {str(a).upper() for a in (live_canon_al.get(rs) or []) if a})
+        if als:
+            r["aliases"] = als
+    if focus_dossier is not None:
+        fs = focus_dossier.get("sym") or ""
+        fals = sorted((static_rev_aliases_wl.get(fs) or set()) | {str(a).upper() for a in (live_canon_al.get(fs) or []) if a})
+        if fals:
+            focus_dossier["aliases"] = fals
     row_map = {r["sym"]: r for r in rows}
     ordered_rows = [row_map[s_k] for s_k in clean_wl if s_k in row_map]
 

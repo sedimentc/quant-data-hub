@@ -156,7 +156,7 @@ def _fetch_raw_book(
 
     Returns `(bids, asks, mult, error_str)`.
     """
-    from quant_hub.api.live_radar import _make_client, _split_symbol_mult
+    from quant_hub.api.live_radar import _STATIC_MULT_CACHE, _make_client, _split_symbol_mult
 
     if not code:
         return [], [], 1.0, "missing_code"
@@ -235,10 +235,13 @@ def _fetch_raw_book(
                 if market == "perp":
                     if mexc_csize <= 0:
                         return [], [], mult, "missing_csize"
-                    for dom in ("https://contract.mexc.fm", "https://contract.mexc.com"):
+                    pref_p = str(_STATIC_MULT_CACHE.get("mexc_perp_dom") or ("https://contract.mexc.com" if proxy_url else "https://contract.mexc.fm"))
+                    p_doms = [pref_p] + [d for d in ("https://contract.mexc.com", "https://contract.mexc.fm") if d != pref_p]
+                    for dom in p_doms:
                         try:
-                            r = c.get(f"{dom}/api/v1/contract/depth/{code}?limit=50")
+                            r = c.get(f"{dom}/api/v1/contract/depth/{code}?limit=50", timeout=2.2)
                             if r.status_code == 200:
+                                _STATIC_MULT_CACHE["mexc_perp_dom"] = dom
                                 data = (r.json() or {}).get("data") or {}
                                 bids = [(_f(x[0]), _f(x[1]) * mexc_csize) for x in (data.get("bids") or []) if len(x) >= 2]
                                 asks = [(_f(x[0]), _f(x[1]) * mexc_csize) for x in (data.get("asks") or []) if len(x) >= 2]
@@ -247,10 +250,13 @@ def _fetch_raw_book(
                             continue
                     return [], [], mult, "mexc_perp_depth_err"
                 else:
-                    for dom in ("https://api.mexc.fm", "https://api.mexc.com"):
+                    pref_s = str(_STATIC_MULT_CACHE.get("mexc_spot_dom") or ("https://api.mexc.com" if proxy_url else "https://api.mexc.fm"))
+                    s_doms = [pref_s] + [d for d in ("https://api.mexc.com", "https://api.mexc.fm") if d != pref_s]
+                    for dom in s_doms:
                         try:
-                            r = c.get(f"{dom}/api/v3/depth?symbol={code}&limit=50")
+                            r = c.get(f"{dom}/api/v3/depth?symbol={code}&limit=50", timeout=2.2)
                             if r.status_code == 200:
+                                _STATIC_MULT_CACHE["mexc_spot_dom"] = dom
                                 j = r.json() or {}
                                 bids = [(_f(x[0]), _f(x[1])) for x in (j.get("bids") or []) if len(x) >= 2]
                                 asks = [(_f(x[0]), _f(x[1])) for x in (j.get("asks") or []) if len(x) >= 2]

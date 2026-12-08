@@ -15,6 +15,7 @@ NAS_SRC="/volume2/docker/quant-data-hub/src"
 SSH_OPTS=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=8)
 
 FILES=(
+  "src/quant_hub/config.py"
   "src/quant_hub/schemas.py"
   "src/quant_hub/storage.py"
   "src/quant_hub/jobs/daily_sync.py"
@@ -29,9 +30,10 @@ FILES=(
   "src/quant_hub/api/server.py"
 )
 
-echo "=== [1/4] Local syntax check & tarball pack (12 files) ==="
+echo "=== [1/4] Local syntax check & tarball pack (13 files) ==="
 cd "$REPO_ROOT"
 python3 -m py_compile \
+  src/quant_hub/config.py \
   src/quant_hub/schemas.py \
   src/quant_hub/storage.py \
   src/quant_hub/jobs/daily_sync.py \
@@ -63,10 +65,13 @@ tar -xzf "/tmp/${TAR_NAME}" -C /volume2/docker/quant-data-hub/
 rm -f "/tmp/${TAR_NAME}"
 DCMD="docker"; docker info >/dev/null 2>&1 || DCMD="sudo docker"
 $DCMD exec quant-api python -m py_compile \
+  /app/src/quant_hub/config.py \
   /app/src/quant_hub/schemas.py \
   /app/src/quant_hub/storage.py \
   /app/src/quant_hub/jobs/daily_sync.py \
   /app/src/quant_hub/collectors/oi_anomaly_collector.py \
+  /app/src/quant_hub/api/fee_profile.py \
+  /app/src/quant_hub/api/l2_depth.py \
   /app/src/quant_hub/api/live_radar.py \
   /app/src/quant_hub/api/alert_engine.py \
   /app/src/quant_hub/api/oi_monitor.py \

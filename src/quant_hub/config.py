@@ -1,10 +1,61 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+_MACOS_PROXY_CACHE: tuple[float, str | None] = (0.0, None)
+
+
+def _detect_macos_system_proxy() -> str | None:
+    global _MACOS_PROXY_CACHE
+    if sys.platform != "darwin":
+        return None
+    now = time.monotonic()
+    cached_ts, cached_val = _MACOS_PROXY_CACHE
+    if cached_ts > 0.0 and (now - cached_ts) < 60.0:
+        return cached_val
+    detected: str | None = None
+    try:
+        proc = subprocess.run(
+            ["scutil", "--proxy"],
+            capture_output=True,
+            text=True,
+            timeout=0.8,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            kv: dict[str, str] = {}
+            for raw_line in proc.stdout.splitlines():
+                if ":" in raw_line:
+                    k, v = raw_line.split(":", 1)
+                    kv[k.strip()] = v.strip()
+            if kv.get("HTTPSEnable") == "1" and kv.get("HTTPSProxy") and kv.get("HTTPSPort"):
+                detected = f"http://{kv['HTTPSProxy']}:{kv['HTTPSPort']}"
+            elif kv.get("HTTPEnable") == "1" and kv.get("HTTPProxy") and kv.get("HTTPPort"):
+                detected = f"http://{kv['HTTPProxy']}:{kv['HTTPPort']}"
+    except Exception:
+        detected = None
+    _MACOS_PROXY_CACHE = (now, detected)
+    return detected
+
+
+def _resolve_crypto_proxy_url() -> str | None:
+    explicit = (os.getenv("CRYPTO_PROXY_URL") or "").strip()
+    if explicit:
+        if explicit.lower() in ("none", "direct", "off", "false", "0"):
+            return None
+        return explicit
+    for env_key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        val = (os.getenv(env_key) or "").strip()
+        if val:
+            return val
+    return _detect_macos_system_proxy()
 
 
 def _load_env() -> None:
@@ -93,7 +144,7 @@ def get_settings() -> Settings:
     return Settings(
         hot_root=Path(os.getenv("QUANT_HOT_ROOT", "/volume1/quant_hot")),
         cold_root=Path(os.getenv("QUANT_COLD_ROOT", "/volume2/quant_cold")),
-        crypto_proxy_url=os.getenv("CRYPTO_PROXY_URL") or None,
+        crypto_proxy_url=_resolve_crypto_proxy_url(),
         miana_api_token=os.getenv("MIANA_API_TOKEN") or os.getenv("MIANA_TOKEN") or None,
         iwencai_api_key=os.getenv("IWENCAI_API_KEY") or None,
         itick_api_token=os.getenv("ITICK_API_TOKEN") or None,

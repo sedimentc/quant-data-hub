@@ -16,6 +16,7 @@ import queue
 import re
 import threading
 import time
+import urllib.parse
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -39,12 +40,14 @@ from quant_hub.api.live_radar import (
     VENUE_OI_META,
     filter_consistent_perp_venues,
     get_full_live_state,
+    get_oi_warmup_status,
     get_tradfi_syms,
     is_valid_sym,
     normalize_sym,
     resolve_canonical_sym,
     resolve_dw_asset_key,
     resolve_venue_dw_query_ticker,
+    update_cached_funding_interval,
 )
 from quant_hub.collectors.oi_anomaly_collector import (
     HIST_OI_VENUES,
@@ -3208,6 +3211,10 @@ def ensure_dw_watcher_started(interval_sec: int = 180) -> None:
     threading.Thread(target=_loop, daemon=True, name="dw-status-watcher").start()
 
 
+def get_dw_bulk_snapshot() -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Non-blocking snapshot of the in-memory bulk DW cache (used by collector & history basis filters)."""
+    with _DW_LOCK:
+        return dict(_DW_BULK)
 def ensure_dw_bulk_loaded() -> dict[str, dict[str, list[dict[str, Any]]]]:
     now = time.time()
     if not _DW_BULK:
@@ -3486,7 +3493,8 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
             return []
         try:
             with _make_client(proxy_url, timeout=5.5) as c:
-                r = c.get(f"https://api.gateio.ws/api/v4/spot/currencies/{gate_q}")
+                gate_enc = urllib.parse.quote(gate_q, safe="")
+                r = c.get(f"https://api.gateio.ws/api/v4/spot/currencies/{gate_enc}")
                 if r.status_code == 200:
                     item = r.json()
                     is_synth, rwa_cats, note = _classify_gate_currency(item)
@@ -3522,7 +3530,8 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
             return []
         try:
             with _make_client(proxy_url, timeout=5.5) as c:
-                r = c.get(f"https://api.bitget.com/api/v2/spot/public/coins?coin={bg_q}")
+                bg_enc = urllib.parse.quote(bg_q, safe="")
+                r = c.get(f"https://api.bitget.com/api/v2/spot/public/coins?coin={bg_enc}")
                 if r.status_code == 200:
                     arr = (r.json() or {}).get("data") or []
                     if arr:
@@ -3550,7 +3559,8 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
             return []
         try:
             with _make_client(proxy_url, timeout=5.5) as c:
-                r = c.get(f"https://api.kucoin.com/api/v3/currencies/{kc_q}")
+                kc_enc = urllib.parse.quote(kc_q, safe="")
+                r = c.get(f"https://api.kucoin.com/api/v3/currencies/{kc_enc}")
                 if r.status_code == 200:
                     d = (r.json() or {}).get("data") or {}
                     if d and d.get("chains"):
@@ -3595,7 +3605,8 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
             return []
         try:
             with _make_client(proxy_url, timeout=5.5) as c:
-                r = c.get(f"https://api.huobi.pro/v2/reference/currencies?currency={htx_q.lower()}")
+                htx_enc = urllib.parse.quote(htx_q.lower(), safe="")
+                r = c.get(f"https://api.huobi.pro/v2/reference/currencies?currency={htx_enc}")
                 if r.status_code == 200:
                     arr = (r.json() or {}).get("data") or []
                     if arr:
@@ -3613,14 +3624,22 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
             return []
         if okx_st != "active":
             return []
+        cached_o = bulk_sym_map.get("okx")
+        if not force and _DW_OKX_CHECKED_AT > 0 and (time.time() - _DW_OKX_CHECKED_AT) <= bulk_fresh_window:
+            return [dict(x) for x in cached_o] if cached_o is not None else []
         okx_ccy = resolve_venue_dw_query_ticker("okx", sym_u, raw_ticker)
         if not okx_ccy:
             return []
-        cached_o = bulk_sym_map.get("okx")
-        if not force and cached_o is not None and (time.time() - _DW_OKX_CHECKED_AT) <= 360:
-            return [dict(x) for x in cached_o]
+        if not okx_ccy.isascii():
+            has_okx_market = bool(
+                ((st_check.get("perp") or {}).get(sym_u) or {}).get("okx")
+                or ((st_check.get("spot") or {}).get(sym_u) or {}).get("okx")
+            )
+            if not has_okx_market:
+                return [dict(x) for x in cached_o] if cached_o is not None else []
         try:
-            req_path = f"/api/v5/asset/currencies?ccy={okx_ccy}"
+            okx_enc = urllib.parse.quote(okx_ccy, safe="")
+            req_path = f"/api/v5/asset/currencies?ccy={okx_enc}"
             hdrs = _okx_signed_headers("GET", req_path)
             if not hdrs:
                 return []
@@ -3649,17 +3668,25 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
         if by_st != "active":
             notes["bybit"] = "Bybit 充提需只读 API Key（配置环境变量 BYBIT_API_KEY/BYBIT_API_SECRET 后自动启用）"
             return []
-        by_ccy = resolve_venue_dw_query_ticker("bybit", sym_u, raw_ticker)
-        if not by_ccy:
-            return []
         cached_b = bulk_sym_map.get("bybit")
-        if not force and (time.time() - _DW_BYBIT_CHECKED_AT) <= 360:
+        if not force and _DW_BYBIT_CHECKED_AT > 0 and (time.time() - _DW_BYBIT_CHECKED_AT) <= bulk_fresh_window:
             if cached_b is not None:
                 return [dict(x) for x in cached_b]
             notes["bybit"] = "Bybit 现货未上架（仅永续合约，无现货充提钱包）"
             return []
+        by_ccy = resolve_venue_dw_query_ticker("bybit", sym_u, raw_ticker)
+        if not by_ccy:
+            return []
+        if not by_ccy.isascii():
+            has_bybit_market = bool(
+                ((st_check.get("perp") or {}).get(sym_u) or {}).get("bybit")
+                or ((st_check.get("spot") or {}).get(sym_u) or {}).get("bybit")
+            )
+            if not has_bybit_market:
+                return [dict(x) for x in cached_b] if cached_b is not None else []
         try:
-            qs = f"coin={by_ccy}"
+            by_enc = urllib.parse.quote(by_ccy, safe="")
+            qs = f"coin={by_enc}"
             hdrs = _bybit_signed_headers(qs)
             if not hdrs:
                 return []
@@ -4098,6 +4125,15 @@ def _enrich_single_coin_funding(sym: str, perp_map: dict[str, dict[str, Any]]) -
             except Exception:
                 pass
 
+    for vid_f, fdict in info.items():
+        if vid_f in perp_map and perp_map[vid_f].get("code"):
+            update_cached_funding_interval(
+                vid_f,
+                str(perp_map[vid_f]["code"]),
+                fdict.get("fundingIntervalH"),
+                int(fdict.get("nextFundingMs") or 0),
+            )
+
     _FUNDING_ENRICH_CACHE.set(sym_u, info, ttl=45.0, ts=now)
     return info
 
@@ -4242,17 +4278,64 @@ def _build_supply_ref_ratios(
 # Unified Perp-Spot / Cross-Perp Basis Engine (shared by Overview, Detail & Alerts, P0-3/P0-4/P1-5)
 # ---------------------------------------------------------------------------
 
+def _weighted_median(pairs: list[tuple[float, float]]) -> float:
+    """Volume-weighted median of (value, weight) pairs; robust to single-venue outliers (M1)."""
+    clean = [(float(v), max(float(w), 1e-9)) for v, w in pairs if v is not None and math.isfinite(float(v)) and float(v) > 0]
+    if not clean:
+        return 0.0
+    if len(clean) == 1:
+        return clean[0][0]
+    clean.sort(key=lambda x: x[0])
+    total_w = sum(w for _, w in clean)
+    half_w = total_w * 0.5
+    acc = 0.0
+    for v, w in clean:
+        acc += w
+        if acc >= half_w:
+            return v
+    return clean[-1][0]
+
+
+def _classify_spot_dw(
+    venue: str,
+    dw_venues_map: dict[str, list[dict[str, Any]]] | None,
+) -> tuple[bool, str]:
+    """Return (is_dw_closed, chinese_reason) for a spot venue based on DW routes (M1).
+
+    A venue with at least one bidirectional (deposit_open=True & withdraw_open=True) route is transferable (False, '').
+    Venues not covered by the 7-venue DW monitor (e.g. Bybit/Coinbase) or with no route records default to transferable.
+    """
+    rlist = (dw_venues_map or {}).get(str(venue or "").lower()) or []
+    if not rlist:
+        return False, ""
+    if any(r.get("deposit_open") is True and r.get("withdraw_open") is True for r in rlist):
+        return False, ""
+    all_dep_closed = all(r.get("deposit_open") is False for r in rlist)
+    all_wd_closed = all(r.get("withdraw_open") is False for r in rlist)
+    if all_dep_closed and all_wd_closed:
+        return True, "充提全关"
+    if all_dep_closed:
+        return True, "充值关闭"
+    if all_wd_closed:
+        return True, "提现关闭"
+    return True, "充提受限"
+
+
 def compute_basis_metrics(
     perp_legs: list[dict[str, Any]],
     spot_legs: list[dict[str, Any]],
     is_stock_rwa: bool = False,
+    dw_venues_map: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Compute identical basis metrics (max positive premium & max negative discount with full leg metadata)
-    for overview, detail, and alert evaluation, excluding stale / zero-volume / empty-book quotes."""
+    """M1 Unified Basis Engine split into 3 explicit views:
+    1. Primary Transferable Basis: volume-weighted perp consensus vs volume-weighted transferable (D+W open) spot consensus
+    2. Same-Venue Basis: each venue's own perp vs its own spot
+    3. Island Spots: spot venues with closed deposit/withdraw deviating >=5% from consensus (never counted as extreme basis!).
+    """
     valid_pxs = [float(p["last"]) for p in perp_legs if float(p.get("last") or 0) > 0]
     perp_med = sorted(valid_pxs)[len(valid_pxs) // 2] if valid_pxs else 0.0
 
-    # Eligible perp legs: sane price band + live tradable quote quality (excludes stale/zero-vol/empty-BBO, P1-5)
+    # Eligible perp legs: sane price band + live tradable quote quality
     elig_perps = [
         p for p in perp_legs
         if float(p.get("last") or 0) > 0
@@ -4260,7 +4343,6 @@ def compute_basis_metrics(
         and (perp_med <= 0 or 0.25 <= (float(p["last"]) / perp_med) <= 4.0)
     ]
 
-    # Eligible spot legs: same exact threshold across Overview & Detail (P0-3)
     def _spot_ok(s: dict[str, Any], min_vol: float) -> bool:
         sp = float(s.get("last") or 0)
         sv = float(s.get("vol_24h_usd") or 0)
@@ -4282,9 +4364,77 @@ def compute_basis_metrics(
     if not elig_spots:
         elig_spots = [s for s in spot_legs if _spot_ok(s, 5_000.0)]
 
-    ref_spot_min = min((float(s["last"]) for s in elig_spots), default=0.0)
-    ref_spot_avg = (sum(float(s["last"]) for s in elig_spots) / len(elig_spots)) if elig_spots else 0.0
+    # M1: Partition eligible spots into Transferable (at least 1 D+W open route or unmonitored) vs Closed-DW Island candidates
+    transferable_spots: list[dict[str, Any]] = []
+    closed_dw_spots: list[tuple[dict[str, Any], str]] = []
+    for s in elig_spots:
+        is_closed, dw_rsn = _classify_spot_dw(str(s.get("venue") or ""), dw_venues_map)
+        if is_closed:
+            closed_dw_spots.append((s, dw_rsn))
+        else:
+            transferable_spots.append(s)
 
+    perp_consensus = _weighted_median(
+        [(float(p["last"]), max(float(p.get("vol_24h_usd") or 0), 1.0)) for p in elig_perps]
+    )
+    spot_consensus = _weighted_median(
+        [(float(s["last"]), max(float(s.get("vol_24h_usd") or 0), 1.0)) for s in transferable_spots]
+    )
+    ref_spot_min = min((float(s["last"]) for s in transferable_spots), default=0.0)
+    ref_spot_avg = (sum(float(s["last"]) for s in transferable_spots) / len(transferable_spots)) if transferable_spots else 0.0
+
+    # 2. Same-Venue Basis (per exchange's own perp vs its own spot)
+    perp_by_v = {str(p.get("venue") or ""): p for p in elig_perps}
+    spot_by_v = {str(s.get("venue") or ""): s for s in elig_spots}
+    same_venue_basis_list: list[dict[str, Any]] = []
+    for vid, p_leg in perp_by_v.items():
+        s_leg = spot_by_v.get(vid)
+        if not s_leg:
+            continue
+        sp_v = float(s_leg["last"])
+        pp_v = float(p_leg["last"])
+        if sp_v <= 0 or pp_v <= 0:
+            continue
+        is_cl, dw_r = _classify_spot_dw(vid, dw_venues_map)
+        sv_bps = round((pp_v - sp_v) / sp_v * 10000.0, 1)
+        same_venue_basis_list.append(
+            {
+                "venue": vid,
+                "name": p_leg.get("name") or VENUE_NAMES.get(vid, vid),
+                "bps": sv_bps,
+                "perp_price": pp_v,
+                "spot_price": sp_v,
+                "dw_closed": is_cl,
+                "dw_reason": dw_r,
+            }
+        )
+    same_venue_basis_list.sort(key=lambda x: -abs(float(x["bps"])))
+    transferable_sv = [x for x in same_venue_basis_list if not x["dw_closed"]]
+    same_venue_basis = transferable_sv[0] if transferable_sv else (same_venue_basis_list[0] if same_venue_basis_list else None)
+
+    # 3. Island Spots (closed D/W spot deviating >=5% from transferable consensus or perp consensus)
+    island_ref_px = spot_consensus if spot_consensus > 0 else perp_consensus
+    island_spots: list[dict[str, Any]] = []
+    if island_ref_px > 0:
+        for s_leg, dw_rsn in closed_dw_spots:
+            sp_i = float(s_leg["last"])
+            dev_pct = round((sp_i - island_ref_px) / island_ref_px * 100.0, 1)
+            if abs(dev_pct) >= 5.0:
+                island_spots.append(
+                    {
+                        "venue": str(s_leg.get("venue") or ""),
+                        "name": str(s_leg.get("name") or ""),
+                        "spot_price": sp_i,
+                        "ref_price": island_ref_px,
+                        "dev_pct": dev_pct,
+                        "dev_bps": round(dev_pct * 100.0, 1),
+                        "dw_reason": dw_rsn,
+                        "label": f"{s_leg.get('name')}现货孤岛{dev_pct:+.1f}%（{dw_rsn}）",
+                    }
+                )
+    island_spots.sort(key=lambda x: -abs(float(x["dev_pct"])))
+
+    # Cross-perp spread (for perp-only / all-stranded fallback)
     cross_perp_bps: float | None = None
     cross_perp_leg: dict[str, Any] | None = None
     if len(elig_perps) >= 2:
@@ -4315,13 +4465,18 @@ def compute_basis_metrics(
     max_basis_bps: float | None = None
     basis_desc = ""
     basis_mode = "none"
+    basis_reference_only = False
 
-    if elig_spots and elig_perps:
+    if transferable_spots and elig_perps and perp_consensus > 0 and spot_consensus > 0:
         basis_mode = "perp_vs_spot"
+        primary_bps = round((perp_consensus - spot_consensus) / spot_consensus * 10000.0, 1)
+        basis_reference_only = len(transferable_spots) < 2
+        dom_perp = max(elig_perps, key=lambda x: float(x.get("vol_24h_usd") or 0))
+        dom_spot = max(transferable_spots, key=lambda x: float(x.get("vol_24h_usd") or 0))
         hi_p = max(elig_perps, key=lambda x: float(x["last"]))
         lo_p = min(elig_perps, key=lambda x: float(x["last"]))
-        lo_s = min(elig_spots, key=lambda x: float(x["last"]))
-        hi_s = max(elig_spots, key=lambda x: float(x["last"]))
+        lo_s = min(transferable_spots, key=lambda x: float(x["last"]))
+        hi_s = max(transferable_spots, key=lambda x: float(x["last"]))
 
         pos_bps = round((float(hi_p["last"]) - float(lo_s["last"])) / float(lo_s["last"]) * 10000.0, 1)
         neg_bps = round((float(lo_p["last"]) - float(hi_s["last"])) / float(hi_s["last"]) * 10000.0, 1)
@@ -4339,7 +4494,7 @@ def compute_basis_metrics(
             "ref_price": float(lo_s["last"]),
             "ref_ts_ms": lo_s.get("quote_time_ms"),
             "ref_type": "spot",
-            "desc": f"{hi_p['name']}合约 vs {lo_s['name']}现货",
+            "desc": f"{hi_p['name']}合约 vs {lo_s['name']}可流通现货",
         }
         neg_basis = {
             "bps": neg_bps,
@@ -4354,29 +4509,59 @@ def compute_basis_metrics(
             "ref_price": float(hi_s["last"]),
             "ref_ts_ms": hi_s.get("quote_time_ms"),
             "ref_type": "spot",
-            "desc": f"{lo_p['name']}合约 vs {hi_s['name']}现货",
+            "desc": f"{lo_p['name']}合约 vs {hi_s['name']}可流通现货",
         }
-        primary = pos_basis if abs(pos_bps) >= abs(neg_bps) else neg_basis
-        basis_trigger = primary
-        max_basis_bps = primary["bps"]
-        basis_desc = primary["desc"]
+        # Volume-weighted perp funding consensus for pos_premium_pos_funding
+        f_num, f_den = 0.0, 0.0
+        for p_l in elig_perps:
+            fp_l = p_l.get("funding_pct")
+            if fp_l is not None:
+                w_l = max(float(p_l.get("vol_24h_usd") or 0), 1.0)
+                f_num += float(fp_l) * w_l
+                f_den += w_l
+        cons_fp = (f_num / f_den) if f_den > 0 else dom_perp.get("funding_pct")
+        ref_suffix = "（参考）" if basis_reference_only else ""
+        basis_desc = f"合约共识 vs {len(transferable_spots)}所可流通现货{ref_suffix}"
+        max_basis_bps = primary_bps
+        basis_trigger = {
+            "bps": primary_bps,
+            "perp_venue": dom_perp["venue"],
+            "perp_name": f"{len(elig_perps)}所合约共识",
+            "perp_price": perp_consensus,
+            "perp_ts_ms": dom_perp.get("quote_time_ms"),
+            "perp_funding_pct": round(cons_fp, 4) if cons_fp is not None else None,
+            "perp_funding_interval_h": dom_perp.get("funding_interval_h"),
+            "ref_venue": dom_spot["venue"],
+            "ref_name": f"{len(transferable_spots)}所可流通现货",
+            "ref_price": spot_consensus,
+            "ref_ts_ms": dom_spot.get("quote_time_ms"),
+            "ref_type": "spot",
+            "desc": basis_desc,
+            "is_reference": basis_reference_only,
+        }
     elif cross_perp_leg is not None:
         basis_mode = "cross_perp"
-        pos_basis = cross_perp_leg
-        basis_trigger = cross_perp_leg
+        basis_reference_only = True
+        basis_desc = cross_perp_leg["desc"] + (" · 现货均停充提（参考）" if island_spots else "（无双开现货·参考）")
+        pos_basis = {**cross_perp_leg, "desc": basis_desc, "is_reference": True}
+        basis_trigger = pos_basis
         max_basis_bps = cross_perp_leg["bps"]
-        basis_desc = cross_perp_leg["desc"]
+    elif island_spots:
+        basis_mode = "island_only"
+        max_basis_bps = None
+        basis_reference_only = True
+        basis_desc = island_spots[0]["label"]
     else:
         basis_mode = "none"
         max_basis_bps = None
         basis_desc = ""
 
-    # P0-4: Positive premium + positive funding strictly requires perp-vs-spot AND positive funding on THAT triggering perp leg
-    trig_fp = (pos_basis or {}).get("perp_funding_pct")
+    trig_fp = (basis_trigger or {}).get("perp_funding_pct")
     pos_prem_pos_fund = bool(
         basis_mode == "perp_vs_spot"
-        and pos_basis is not None
-        and float(pos_basis["bps"]) > 0
+        and not basis_reference_only
+        and max_basis_bps is not None
+        and float(max_basis_bps) > 0
         and trig_fp is not None
         and float(trig_fp) > 0
     )
@@ -4385,12 +4570,19 @@ def compute_basis_metrics(
         "basis_mode": basis_mode,
         "max_basis_bps": max_basis_bps,
         "basis_desc": basis_desc,
+        "basis_reference_only": basis_reference_only,
         "pos_basis": pos_basis,
         "neg_basis": neg_basis,
         "basis_trigger": basis_trigger,
         "cross_perp_bps": cross_perp_bps,
+        "perp_consensus_price": perp_consensus,
+        "ref_spot_consensus": spot_consensus,
         "ref_spot_min": ref_spot_min,
         "ref_spot_avg": ref_spot_avg,
+        "transferable_spot_count": len(transferable_spots),
+        "same_venue_basis": same_venue_basis,
+        "same_venue_basis_list": same_venue_basis_list,
+        "island_spots": island_spots,
         "pos_premium_pos_funding": pos_prem_pos_fund,
         "eligible_perp_count": len(elig_perps),
         "eligible_spot_count": len(elig_spots),
@@ -4493,8 +4685,10 @@ def get_oi_overview(
 
         clean_pmap, excluded_perps = filter_consistent_perp_venues(pmap, OI_VENUES)
         oi_missing_venues: list[str] = []
+        oi_stale_venues: list[str] = []
         oi_valid_venues: list[str] = []
         oi_expected_venues: list[str] = []
+        funding_unknown_interval_venues: list[str] = []
         for vid in OI_VENUES:
             qv = clean_pmap.get(vid)
             if not qv:
@@ -4504,8 +4698,15 @@ def get_oi_overview(
                 continue
             oi_expected_venues.append(vid)
             vol = _f(qv.get("vol24hU"))
-            oi_st = str(qv.get("oiStatus") or "ok")
-            if oi_st in ("stale", "missing"):
+            mark_p = _f(qv.get("markPx")) or px
+            oi_st = str(qv.get("oiStatus") or "ok").strip().lower()
+            oi_last_c = _f(qv.get("oiLastValidCoin"))
+            if oi_st == "stale" and oi_last_c > 0.0:
+                # M5: Include expired polling venue via last_valid_coin * current_mark_px and flag row as '≈ 含过期'
+                oi_c = oi_last_c
+                oi_u = oi_c * mark_p
+                oi_stale_venues.append(vid)
+            elif oi_st in ("stale", "missing"):
                 oi_u = 0.0
                 oi_c = 0.0
                 oi_missing_venues.append(vid)
@@ -4513,9 +4714,9 @@ def get_oi_overview(
                 oi_u = _f(qv.get("oiU"))
                 oi_c = _f(qv.get("oiCoin"))
                 if oi_c <= 0 and oi_u > 0:
-                    oi_c = oi_u / px
+                    oi_c = oi_u / mark_p
                 if oi_u <= 0 and oi_c > 0:
-                    oi_u = oi_c * px
+                    oi_u = oi_c * mark_p
                 oi_valid_venues.append(vid)
             tot_oi_usd += oi_u
             tot_oi_coin += oi_c
@@ -4546,6 +4747,8 @@ def get_oi_overview(
                 fundings.append((fp, vid, fi))
                 if fi > 0:
                     fundings_24h.append(round(fp * 24.0 / fi, 3))
+                else:
+                    funding_unknown_interval_venues.append(vid)
             if oi_u > 0:
                 venue_oi_map[vid] = oi_u
                 venue_oi_list.append(
@@ -4555,7 +4758,7 @@ def get_oi_overview(
                         "oi_usd": round(oi_u, 2),
                         "oi_coin": round(oi_c, 2),
                         "oi_status": oi_st,
-                        "oi_coin_estimated": bool(qv.get("oiCoinEstimated")) or (_f(qv.get("oiCoin")) <= 0 and oi_c > 0),
+                        "oi_coin_estimated": bool(qv.get("oiCoinEstimated")) or oi_st == "stale" or (_f(qv.get("oiCoin")) <= 0 and oi_c > 0),
                         "last": px,
                         "funding_pct": fp,
                         "funding_interval_h": fi or None,
@@ -4563,8 +4766,14 @@ def get_oi_overview(
                     }
                 )
 
-        if vwap_den <= 0 or (tot_oi_usd < min_oi_usd and sym not in hf_set):
+        oi_has_stale = bool(oi_stale_venues)
+        oi_partial_missing = bool(oi_missing_venues)
+
+        if vwap_den <= 0:
             continue
+        if tot_oi_usd < min_oi_usd and sym not in hf_set:
+            if not (oi_partial_missing and min_oi_usd <= 0 and tot_vol_usd >= 10_000):
+                continue
         if tot_oi_usd <= 0 and not oi_missing_venues and sym not in hf_set:
             continue
 
@@ -4609,41 +4818,54 @@ def get_oi_overview(
             )
         _quarantine_mismatched_spots(fair_px, spot_legs, dw_venues_map)
 
-        basis_res = compute_basis_metrics(perp_legs, spot_legs, is_stock_rwa=is_stock_rwa)
+        # M1: Pass dw_venues_map so closed-D/W island spots are separated from transferable primary basis
+        basis_res = compute_basis_metrics(perp_legs, spot_legs, is_stock_rwa=is_stock_rwa, dw_venues_map=dw_venues_map)
         max_basis_bps = basis_res["max_basis_bps"]
         basis_mode = basis_res["basis_mode"]
         basis_desc = basis_res["basis_desc"]
+        basis_ref_only = bool(basis_res.get("basis_reference_only"))
         pos_basis = basis_res["pos_basis"]
         neg_basis = basis_res["neg_basis"]
         basis_trigger = basis_res["basis_trigger"]
         cross_perp_bps = basis_res["cross_perp_bps"]
+        same_venue_basis = basis_res.get("same_venue_basis")
+        island_spots = basis_res.get("island_spots") or []
         pos_prem_pos_fund = bool(
             basis_res["pos_premium_pos_funding"]
-            and pos_basis is not None
-            and float(pos_basis["bps"]) >= basis_warn_bps
+            and not basis_ref_only
+            and max_basis_bps is not None
+            and float(max_basis_bps) >= basis_warn_bps
         )
 
         min_f = min((x[0] for x in fundings), default=None)
         max_f = max((x[0] for x in fundings), default=None)
         min_f_24h = min(fundings_24h) if fundings_24h else None
         max_f_24h = max(fundings_24h) if fundings_24h else None
+        funding_has_unknown_interval = bool(funding_unknown_interval_venues)
         # Native 1h-funding DEXes (Hyperliquid, dYdX) do not signal anomalous CEX settlement acceleration (N18)
         min_int_h = min((x[2] for x in fundings if x[2] > 0 and x[1] not in ("hyperliquid", "dydx")), default=0.0)
 
         cached_cm = _DETAIL_META_CACHE.peek(sym)
-        if is_stock_rwa and sym not in overrides:
-            eff_circ, circ_src = 0.0, "美股/Pre-IPO"
+        # M8: Exempt PAXG/XAUT (TRANSFERABLE_RWA_TOKENS) from stock/Pre-IPO supply hiding!
+        if is_stock_rwa and sym not in TRANSFERABLE_RWA_TOKENS and sym not in overrides:
+            eff_circ, circ_src = 0.0, "股票 / Pre-IPO 类（无链上流通量）"
         elif had_collision and sym not in overrides:
             eff_circ, circ_src = 0.0, ("同名待核实（已隔离跨所流通率）" if identity_conflict else "项目身份待核实")
         else:
             eff_circ, circ_src = _resolve_effective_supply(sym, sup_row, overrides.get(sym), cached_cm)
         mcap_usd = eff_circ * fair_px if eff_circ > 0 else 0.0
         oi_to_circ_pct: float | None = None
+        oi_to_circ_partial_pct: float | None = None
         if eff_circ > 0 and tot_oi_coin > 0:
-            oi_to_circ_pct = round(tot_oi_coin / eff_circ * 100.0, 2)
+            raw_ratio = round(tot_oi_coin / eff_circ * 100.0, 2)
+            if oi_partial_missing:
+                # M5: Never compute official OI/Circ or severity on a partial total missing expected venues!
+                oi_to_circ_partial_pct = raw_ratio
+            else:
+                oi_to_circ_pct = raw_ratio
         supply_ref_ratios = (
             _build_supply_ref_ratios(sym, tot_oi_coin, sup_row, cached_cm)
-            if (oi_to_circ_pct is None and not is_stock_rwa and not had_collision)
+            if (oi_to_circ_pct is None and not oi_partial_missing and (not is_stock_rwa or sym in TRANSFERABLE_RWA_TOKENS) and not had_collision)
             else []
         )
 
@@ -4651,14 +4873,27 @@ def get_oi_overview(
         oi_chg_15m = chgs.get("oi_chg_15m_pct")
         oi_chg_1h = chgs.get("oi_chg_1h_pct")
         oi_chg_4h = chgs.get("oi_chg_4h_pct")
-        oi_chg_15m_meta = chgs.get("oi_chg_15m_meta")
-        oi_chg_1h_meta = chgs.get("oi_chg_1h_meta")
-        oi_chg_4h_meta = chgs.get("oi_chg_4h_meta")
 
-        # Anomaly tagging & scoring (verifiable metric labels, P0-4)
+        def _enrich_chg_meta(meta_obj: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not isinstance(meta_obj, dict):
+                return None
+            m_copy = dict(meta_obj)
+            maj = m_copy.get("excluded_major_venues") or []
+            m_copy["excluded_major_names"] = [VENUE_NAMES.get(v, v) for v in maj]
+            excl = m_copy.get("excluded_venues") or []
+            m_copy["excluded_names"] = [VENUE_NAMES.get(v, v) for v in excl]
+            return m_copy
+
+        oi_chg_15m_meta = _enrich_chg_meta(chgs.get("oi_chg_15m_meta"))
+        oi_chg_1h_meta = _enrich_chg_meta(chgs.get("oi_chg_1h_meta"))
+        oi_chg_4h_meta = _enrich_chg_meta(chgs.get("oi_chg_4h_meta"))
+
+        # Anomaly tagging & scoring (verifiable metric labels, M1/M5 guarded)
         tags: list[str] = []
         severity = "normal"
-        if oi_to_circ_pct is not None and oi_to_circ_pct >= oi_crit_pct:
+        if oi_partial_missing:
+            tags.append(f"缺{len(oi_missing_venues)}所OI")
+        elif oi_to_circ_pct is not None and oi_to_circ_pct >= oi_crit_pct:
             cnt_over_80 += 1
             cnt_over_50 += 1
             tags.append(f"OI/流通≥{oi_crit_pct:.0f}%")
@@ -4668,7 +4903,7 @@ def get_oi_overview(
             tags.append(f"OI/流通≥{oi_warn_pct:.0f}%")
             severity = "warn"
 
-        if max_basis_bps is not None and abs(max_basis_bps) >= basis_warn_bps:
+        if max_basis_bps is not None and abs(max_basis_bps) >= basis_warn_bps and not basis_ref_only:
             cnt_extreme_basis += 1
             if pos_prem_pos_fund:
                 tags.append("正溢价+正费率")
@@ -4682,6 +4917,13 @@ def get_oi_overview(
                 severity = "critical"
             elif severity == "normal":
                 severity = "warn"
+
+        # M1: Stranded island spot (closed D/W deviating >=5%) gets its own transparent badge, max severity 'watch', NOT extreme basis!
+        if island_spots:
+            top_isl = island_spots[0]
+            tags.append(f"{top_isl['name']}现货孤岛{top_isl['dev_pct']:+.0f}%({top_isl['dw_reason']})")
+            if severity == "normal":
+                severity = "watch"
 
         if oi_chg_1h is not None and oi_chg_1h <= -drop_warn_pct:
             cnt_oi_drop += 1
@@ -4708,7 +4950,7 @@ def get_oi_overview(
             if dw_sum["severe_wd_blocked"]:
                 cnt_dw_blocked += 1
                 tags.append("多所提现暂停")
-                if severity == "normal" and max_basis_bps is not None and abs(max_basis_bps) >= 200:
+                if severity == "normal" and max_basis_bps is not None and not basis_ref_only and abs(max_basis_bps) >= 200:
                     severity = "warn"
             elif dw_sum["severe_dep_blocked"]:
                 cnt_dw_blocked += 1
@@ -4730,14 +4972,14 @@ def get_oi_overview(
             continue
         elif filter_mode == "dw_blocked" and not dw_blocked:
             continue
-        elif filter_mode == "volatile" and not (abs(chg_24h) >= 15.0 or (max_basis_bps is not None and abs(max_basis_bps) >= 250.0)):
+        elif filter_mode == "volatile" and not (abs(chg_24h) >= 15.0 or (max_basis_bps is not None and not basis_ref_only and abs(max_basis_bps) >= 250.0)):
             continue
 
         # Anomaly priority score: High-Freq & Critical OI/Circ ratio rise to top naturally
-        basis_abs_for_score = abs(max_basis_bps) if max_basis_bps is not None else 0.0
+        basis_abs_for_score = abs(max_basis_bps) if (max_basis_bps is not None and not basis_ref_only) else 0.0
         score = (
             (10_000.0 if is_hf else 0.0)
-            + (5_000.0 if severity == "critical" else (2_000.0 if severity == "warn" else 0.0))
+            + (5_000.0 if severity == "critical" else (2_000.0 if severity == "warn" else (400.0 if severity == "watch" else 0.0)))
             + min((oi_to_circ_pct or 0.0) * 15.0, 5000.0)
             + min(basis_abs_for_score * 0.5, 2500.0)
             + min(abs(chg_24h) * 8.0, 800.0)
@@ -4751,6 +4993,7 @@ def get_oi_overview(
                 "name": str(friendly_nm or sup_row.get("name") or sym),
                 "merged_aliases": aliases_for_sym,
                 "is_stock_rwa": is_stock_rwa,
+                "is_transferable_rwa": sym in TRANSFERABLE_RWA_TOKENS,
                 "asset_identity_conflict": identity_conflict,
                 "cmc_rank": sup_row.get("rank") if sup_row.get("rank", 99999) < 9999 else None,
                 "is_high_freq": is_hf,
@@ -4769,11 +5012,16 @@ def get_oi_overview(
                 "has_supply_override": sym in overrides and eff_circ > 0,
                 "market_cap_usd": round(mcap_usd, 2) if mcap_usd > 0 else None,
                 "oi_to_circ_pct": oi_to_circ_pct,
+                "oi_to_circ_partial_pct": oi_to_circ_partial_pct,
                 "supply_ref_ratios": supply_ref_ratios,
                 "vol_to_oi": round(tot_vol_usd / tot_oi_usd, 2) if tot_oi_usd > 0 else None,
                 "max_basis_bps": max_basis_bps,
                 "basis_mode": basis_mode,
                 "basis_desc": basis_desc,
+                "basis_reference_only": basis_ref_only,
+                "transferable_spot_count": basis_res.get("transferable_spot_count", 0),
+                "same_venue_basis": same_venue_basis,
+                "island_spots": island_spots,
                 "pos_basis": pos_basis,
                 "neg_basis": neg_basis,
                 "basis_trigger": basis_trigger,
@@ -4784,6 +5032,8 @@ def get_oi_overview(
                 "min_funding_24h_pct": min_f_24h,
                 "max_funding_24h_pct": max_f_24h,
                 "min_funding_interval_h": min_int_h,
+                "funding_unknown_interval_venues": [VENUE_NAMES.get(v, v) for v in funding_unknown_interval_venues],
+                "funding_has_unknown_interval": funding_has_unknown_interval,
                 "oi_chg_15m_pct": oi_chg_15m,
                 "oi_chg_1h_pct": oi_chg_1h,
                 "oi_chg_4h_pct": oi_chg_4h,
@@ -4792,8 +5042,13 @@ def get_oi_overview(
                 "oi_chg_4h_meta": oi_chg_4h_meta,
                 "venue_count": len(venue_oi_list),
                 "oi_valid_venues": oi_valid_venues,
+                "oi_stale_venues": oi_stale_venues,
                 "oi_expected_venues": oi_expected_venues,
                 "oi_missing_venues": oi_missing_venues,
+                "oi_missing_venue_names": [VENUE_NAMES.get(v, v) for v in oi_missing_venues],
+                "oi_stale_venue_names": [VENUE_NAMES.get(v, v) for v in oi_stale_venues],
+                "oi_has_stale": oi_has_stale,
+                "oi_partial_missing": oi_partial_missing,
                 "excluded_perp_count": len(excluded_perps),
                 "venue_oi_list": venue_oi_list,
                 "venue_oi_map": {k: round(v, 2) for k, v in venue_oi_map.items()},
@@ -4815,11 +5070,12 @@ def get_oi_overview(
                 refs = r.get("supply_ref_ratios") or []
                 return float(refs[0]["oi_to_circ_pct"]) if refs else None
             if eff_sort_by == "max_basis_bps":
-                return abs(float(r["max_basis_bps"])) if r["max_basis_bps"] is not None else None
+                if r.get("max_basis_bps") is None or r.get("basis_reference_only"):
+                    return None
+                return abs(float(r["max_basis_bps"]))
             if eff_sort_by == "max_funding_pct":
+                # M2: Strictly sort by 24h normalized funding rate (never mix 1h and 8h raw per-period rates)
                 vals = [abs(float(x)) for x in (r.get("min_funding_24h_pct"), r.get("max_funding_24h_pct")) if x is not None]
-                if not vals:
-                    vals = [abs(float(x)) for x in (r.get("min_funding_pct"), r.get("max_funding_pct")) if x is not None]
                 return max(vals) if vals else None
             v = r.get(eff_sort_by)
             return float(v) if v is not None else None
@@ -4834,6 +5090,7 @@ def get_oi_overview(
     res = {
         "ts_utc_ms": state_ts_ms,
         "oi_basis_mode": "single_sided",
+        "oi_warmup": state.get("oi_warmup") or {"warming_up": False, "message": ""},
         "total_scanned_perps": len(all_perp),
         "sort_by": eff_sort_by,
         "sort_dir": eff_sort_dir,
@@ -5056,6 +5313,7 @@ def get_oi_coin_detail(
     venue_rows: list[dict[str, Any]] = []
     dt_oi_expected: list[str] = []
     dt_oi_valid: list[str] = []
+    dt_oi_stale: list[str] = []
     dt_oi_missing: list[str] = []
     for vid in OI_VENUES:
         q = pmap.get(vid)
@@ -5068,11 +5326,16 @@ def get_oi_coin_detail(
         fe = fund_enrich.get(vid) or {}
         mark_px = _f(q.get("markPx"))
         idx_px = _f((constituents.get(vid) or {}).get("index_price")) or _f(q.get("indexPx"))
-        oi_st = str(q.get("oiStatus") or "ok")
+        oi_st = str(q.get("oiStatus") or "ok").strip().lower()
         oi_rsn = str(q.get("oiReason") or "")
         oi_last_c = q.get("oiLastValidCoin")
         oi_last_u = q.get("oiLastValidU")
-        if oi_st in ("stale", "missing"):
+        eff_mark = mark_px if mark_px > 0 else last_px
+        if oi_st == "stale" and _f(oi_last_c) > 0.0:
+            oi_c = _f(oi_last_c)
+            oi_u = oi_c * eff_mark
+            dt_oi_stale.append(vid)
+        elif oi_st in ("stale", "missing"):
             oi_u = 0.0
             oi_c = 0.0
             dt_oi_missing.append(vid)
@@ -5080,9 +5343,9 @@ def get_oi_coin_detail(
             oi_u = _f(q.get("oiU"))
             oi_c = _f(q.get("oiCoin"))
             if oi_c <= 0 and oi_u > 0:
-                oi_c = oi_u / (mark_px if mark_px > 0 else last_px)
+                oi_c = oi_u / eff_mark
             if oi_u <= 0 and oi_c > 0:
-                oi_u = oi_c * (mark_px if mark_px > 0 else last_px)
+                oi_u = oi_c * eff_mark
             dt_oi_valid.append(vid)
         imp_px = (oi_u / oi_c) if (oi_c > 0 and oi_u > 0) else last_px
         vol = _f(q.get("vol24hU"))
@@ -5125,7 +5388,7 @@ def get_oi_coin_detail(
                 "oi_reason": oi_rsn,
                 "oi_last_valid_coin": round(_f(oi_last_c), 2) if oi_last_c is not None else None,
                 "oi_last_valid_usd": round(_f(oi_last_u), 2) if oi_last_u is not None else None,
-                "oi_coin_estimated": bool(q.get("oiCoinEstimated")) or (_f(q.get("oiCoin")) <= 0 and oi_u > 0),
+                "oi_coin_estimated": bool(q.get("oiCoinEstimated")) or oi_st == "stale" or (_f(q.get("oiCoin")) <= 0 and oi_u > 0),
                 "oi_methodology": VENUE_OI_META.get(vid, {}),
                 "implied_price": imp_px,
                 "same_venue_spot": compatible_spot_by_venue.get(vid) or None,
@@ -5143,18 +5406,28 @@ def get_oi_coin_detail(
             }
         )
 
-    # Unified basis computation — 100% consistent with get_oi_overview() (P0-3/P0-4/P1-5)
-    basis_res = compute_basis_metrics(venue_rows, spot_rows, is_stock_rwa=is_stock_rwa_pre)
+    dt_oi_has_stale = bool(dt_oi_stale)
+    dt_oi_partial_missing = bool(dt_oi_missing)
+
+    # M1: Unified basis computation with dw_venues_map — 100% consistent with get_oi_overview()
+    dw_for_basis = dw_by_venue_live or dw_bulk_map
+    basis_res = compute_basis_metrics(venue_rows, spot_rows, is_stock_rwa=is_stock_rwa_pre, dw_venues_map=dw_for_basis)
     ref_spot_min = basis_res["ref_spot_min"]
     ref_spot_avg = basis_res["ref_spot_avg"]
+    ref_spot_consensus = basis_res["ref_spot_consensus"]
     max_basis_bps = basis_res["max_basis_bps"]
     basis_mode = basis_res["basis_mode"]
     basis_desc = basis_res["basis_desc"]
+    basis_ref_only = bool(basis_res.get("basis_reference_only"))
     pos_basis = basis_res["pos_basis"]
     neg_basis = basis_res["neg_basis"]
     basis_trigger = basis_res["basis_trigger"]
+    same_venue_basis = basis_res.get("same_venue_basis")
+    same_venue_basis_list = basis_res.get("same_venue_basis_list") or []
+    island_spots = basis_res.get("island_spots") or []
+    island_by_venue = {x["venue"]: x for x in island_spots}
 
-    fair_px = (vwap_num / vwap_den) if vwap_den > 0 else ref_spot_avg
+    fair_px = (vwap_num / vwap_den) if vwap_den > 0 else (ref_spot_consensus or ref_spot_avg)
     venue_rows.sort(key=lambda x: -x["oi_usd"])
     trig_p_ven = (basis_trigger or {}).get("perp_venue")
     trig_r_ven = (basis_trigger or {}).get("ref_venue")
@@ -5162,12 +5435,18 @@ def get_oi_coin_detail(
     for vr in venue_rows:
         vr["oi_share_pct"] = round(vr["oi_usd"] / tot_oi_usd * 100.0, 1) if tot_oi_usd > 0 else 0.0
         vr["vs_fair_bps"] = round((vr["last"] - fair_px) / fair_px * 10000.0, 1) if fair_px > 0 else 0.0
-        sp_cmp = vr["same_venue_spot"] or ref_spot_min
+        sp_cmp = vr["same_venue_spot"] or ref_spot_consensus or ref_spot_min
         vr["vs_spot_bps"] = round((vr["last"] - sp_cmp) / sp_cmp * 10000.0, 1) if (sp_cmp and sp_cmp > 0) else None
         vr["is_basis_trigger"] = bool(
             vr["venue"] == trig_p_ven or (trig_r_type == "perp" and vr["venue"] == trig_r_ven)
         )
     for sr in spot_rows:
+        is_cl_s, dw_r_s = _classify_spot_dw(sr["venue"], dw_for_basis)
+        sr["dw_transferable"] = not is_cl_s
+        sr["dw_closed_reason"] = dw_r_s
+        isl_s = island_by_venue.get(sr["venue"])
+        sr["is_island_spot"] = bool(isl_s)
+        sr["island_label"] = isl_s["label"] if isl_s else ""
         sr["is_basis_trigger"] = bool(trig_r_type == "spot" and sr["venue"] == trig_r_ven)
 
     # Resolve effective supply (incorporating user's chain exclusions or custom override)
@@ -5182,16 +5461,24 @@ def get_oi_coin_detail(
         had_collision = True
     ov = overrides.get(sym_u) or {}
     is_stock_rwa = is_non_crypto_rwa(sym_u, sup_row)
-    if is_stock_rwa and not ov:
-        eff_circ, circ_src = 0.0, "美股/Pre-IPO"
+    # M8: Exempt PAXG/XAUT (TRANSFERABLE_RWA_TOKENS) from stock/Pre-IPO supply hiding!
+    if is_stock_rwa and sym_u not in TRANSFERABLE_RWA_TOKENS and not ov:
+        eff_circ, circ_src = 0.0, "股票 / Pre-IPO 类（无链上流通量）"
     elif had_collision and not ov:
         eff_circ, circ_src = 0.0, ("同名待核实（已隔离跨所流通率）" if identity_conflict else "项目身份待核实")
     else:
         eff_circ, circ_src = _resolve_effective_supply(sym_u, sup_row, ov, chain_meta)
-    oi_to_circ_pct = round(tot_oi_coin / eff_circ * 100.0, 2) if (eff_circ > 0 and tot_oi_coin > 0) else None
+    oi_to_circ_pct: float | None = None
+    oi_to_circ_partial_pct: float | None = None
+    if eff_circ > 0 and tot_oi_coin > 0:
+        raw_dt_ratio = round(tot_oi_coin / eff_circ * 100.0, 2)
+        if dt_oi_partial_missing:
+            oi_to_circ_partial_pct = raw_dt_ratio
+        else:
+            oi_to_circ_pct = raw_dt_ratio
     supply_ref_ratios = (
         _build_supply_ref_ratios(sym_u, tot_oi_coin, sup_row, chain_meta)
-        if (not is_stock_rwa and not had_collision)
+        if (not dt_oi_partial_missing and (not is_stock_rwa or sym_u in TRANSFERABLE_RWA_TOKENS) and not had_collision)
         else []
     )
 
@@ -5205,6 +5492,15 @@ def get_oi_coin_detail(
             dw_status["summary"] = _summarize_dw_rows([])
 
     oi_chgs = get_recent_oi_changes().get(sym_u) or {}
+
+    def _enrich_dt_chg(m_obj: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not isinstance(m_obj, dict):
+            return None
+        mc = dict(m_obj)
+        mc["excluded_major_names"] = [VENUE_NAMES.get(v, v) for v in (mc.get("excluded_major_venues") or [])]
+        mc["excluded_names"] = [VENUE_NAMES.get(v, v) for v in (mc.get("excluded_venues") or [])]
+        return mc
+
     try:
         onchain_rows = get_coin_onchain_quotes(sym_u, fair_px, chain_meta)
     except Exception:
@@ -5217,20 +5513,28 @@ def get_oi_coin_detail(
     return {
         "ts_utc_ms": state_ts_ms,
         "oi_basis_mode": "single_sided",
+        "oi_warmup": state.get("oi_warmup") or {"warming_up": False, "message": ""},
         "sym": sym_u,
         "display_ticker": str(spec.get("display_ticker") or sym_u),
         "name": spec.get("friendly_name") or TRADFI_FRIENDLY_NAMES.get(sym_u) or chain_meta_annotated.get("name") or sup_row.get("name") or sym_u,
         "merged_aliases": merged_aliases,
         "is_stock_rwa": is_stock_rwa,
+        "is_transferable_rwa": sym_u in TRANSFERABLE_RWA_TOKENS,
         "asset_identity_conflict": identity_conflict,
         "is_high_freq": is_hf,
         "fair_price": fair_px,
         "implied_price": (tot_oi_usd / tot_oi_coin) if (tot_oi_coin > 0 and tot_oi_usd > 0) else fair_px,
         "ref_spot_min": ref_spot_min,
         "ref_spot_avg": ref_spot_avg,
+        "ref_spot_consensus": ref_spot_consensus,
         "max_basis_bps": max_basis_bps,
         "basis_mode": basis_mode,
         "basis_desc": basis_desc,
+        "basis_reference_only": basis_ref_only,
+        "transferable_spot_count": basis_res.get("transferable_spot_count", 0),
+        "same_venue_basis": same_venue_basis,
+        "same_venue_basis_list": same_venue_basis_list,
+        "island_spots": island_spots,
         "pos_basis": pos_basis,
         "neg_basis": neg_basis,
         "basis_trigger": basis_trigger,
@@ -5242,19 +5546,25 @@ def get_oi_coin_detail(
         "circ_source": circ_src,
         "market_cap_usd": round(eff_circ * fair_px, 2) if (eff_circ > 0 and fair_px > 0) else None,
         "oi_to_circ_pct": oi_to_circ_pct,
+        "oi_to_circ_partial_pct": oi_to_circ_partial_pct,
         "supply_ref_ratios": supply_ref_ratios,
         "oi_chg_15m_pct": oi_chgs.get("oi_chg_15m_pct"),
         "oi_chg_1h_pct": oi_chgs.get("oi_chg_1h_pct"),
         "oi_chg_4h_pct": oi_chgs.get("oi_chg_4h_pct"),
-        "oi_chg_15m_meta": oi_chgs.get("oi_chg_15m_meta"),
-        "oi_chg_1h_meta": oi_chgs.get("oi_chg_1h_meta"),
-        "oi_chg_4h_meta": oi_chgs.get("oi_chg_4h_meta"),
+        "oi_chg_15m_meta": _enrich_dt_chg(oi_chgs.get("oi_chg_15m_meta")),
+        "oi_chg_1h_meta": _enrich_dt_chg(oi_chgs.get("oi_chg_1h_meta")),
+        "oi_chg_4h_meta": _enrich_dt_chg(oi_chgs.get("oi_chg_4h_meta")),
         "override": ov,
         "chain_supply": chain_meta_annotated,
         "venues_perp": venue_rows,
         "oi_valid_venues": dt_oi_valid,
+        "oi_stale_venues": dt_oi_stale,
         "oi_expected_venues": dt_oi_expected,
         "oi_missing_venues": dt_oi_missing,
+        "oi_missing_venue_names": [VENUE_NAMES.get(v, v) for v in dt_oi_missing],
+        "oi_stale_venue_names": [VENUE_NAMES.get(v, v) for v in dt_oi_stale],
+        "oi_has_stale": dt_oi_has_stale,
+        "oi_partial_missing": dt_oi_partial_missing,
         "excluded_perp_venues": excluded_perps,
         "unavailable_venue_feeds": [
             VENUE_NAMES.get(vid, vid)

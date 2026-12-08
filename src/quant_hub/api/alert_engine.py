@@ -1201,7 +1201,9 @@ def build_oi_feishu_card(alert: dict[str, Any]) -> dict[str, Any]:
     ]
     if alert.get("oi_chg_1h_pct") is not None:
         m1 = alert.get("oi_chg_1h_meta") or {}
-        m_txt = f"（实测 {m1.get('actual_minutes')}m · {m1.get('common_venue_count')}/{m1.get('total_venue_count')}所 · 覆盖 {m1.get('oi_coverage_pct')}%）" if m1 else ""
+        excl_nm = m1.get("excluded_major_names") or []
+        excl_s = f" · 不含{'/'.join(excl_nm)}" if excl_nm else ""
+        m_txt = f"（实测 {m1.get('actual_minutes')}m · {m1.get('common_venue_count')}/{m1.get('total_venue_count')}所 · 覆盖 {m1.get('oi_coverage_pct')}%{excl_s}）" if m1 else ""
         lines.append(f"**1h 持仓变化**：`{alert['oi_chg_1h_pct']:+.1f}%`{m_txt}")
     if alert.get("dw_warning"):
         lines.append(f"**🚧 充提通道警告**：{alert['dw_warning']}")
@@ -1307,8 +1309,11 @@ def evaluate_oi_anomaly_alerts(overview_rows: list[dict[str, Any]]) -> list[dict
             "dw_warning": " ｜ ".join(dw_parts),
         }
 
-        # 1. OI / Circulating Supply >= 50% / 80%
-        if oi_ratio is not None and oi_ratio >= oi_w:
+        oi_partial_missing = bool(r.get("oi_partial_missing"))
+        basis_ref_only = bool(r.get("basis_reference_only"))
+
+        # 1. OI / Circulating Supply >= 50% / 80% (M5: suppress on partial missing total)
+        if not oi_partial_missing and oi_ratio is not None and oi_ratio >= oi_w:
             lvl = "critical" if oi_ratio >= oi_c else "warn"
             akey = f"OI_RATIO:{sym}"
             seen_keys.add(akey)
@@ -1327,9 +1332,9 @@ def evaluate_oi_anomaly_alerts(overview_rows: list[dict[str, Any]]) -> list[dict
                 }
             )
 
-        # 2. High-OI 1h Sharp Drop (suppress when coverage < 50% or missing venues drove the gap)
+        # 2. High-OI 1h Sharp Drop (M4/M5: suppress when coverage < 50% or row has missing venues)
         cov_ok = (oi_chg_1h_meta is None) or (float(oi_chg_1h_meta.get("oi_coverage_pct", 100.0)) >= 50.0)
-        if oi_chg_1h is not None and cov_ok and oi_chg_1h <= -dr_w and ((oi_ratio is not None and oi_ratio >= 40.0) or is_hf):
+        if not oi_partial_missing and oi_chg_1h is not None and cov_ok and oi_chg_1h <= -dr_w and ((oi_ratio is not None and oi_ratio >= 40.0) or is_hf):
             lvl = "critical" if oi_chg_1h <= -dr_c else "warn"
             akey = f"OI_CAPITULATION:{sym}"
             seen_keys.add(akey)
@@ -1345,8 +1350,8 @@ def evaluate_oi_anomaly_alerts(overview_rows: list[dict[str, Any]]) -> list[dict
                 }
             )
 
-        # 3. Extreme Basis (strictly leg-bound positive-funding check, P0-3/P0-4)
-        if max_basis is not None and abs(max_basis) >= bs_w:
+        # 3. Extreme Basis (M1: only transferable primary basis, never isolated closed-D/W island spots or reference-only)
+        if max_basis is not None and not basis_ref_only and abs(max_basis) >= bs_w:
             lvl = "critical" if abs(max_basis) >= bs_c else "warn"
             akey = f"OI_BASIS:{sym}"
             seen_keys.add(akey)

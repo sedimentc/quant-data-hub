@@ -1269,12 +1269,29 @@
       }
     }
 
+    let _pollInFlight = false;
+
     async function pollLiveQuotes() {
+      if (_pollInFlight || document.hidden) return;
+      _pollInFlight = true;
+      try {
       const qs = new URLSearchParams();
       qs.set('mode', state.poolMode || 'scan');
       if (state.extraSyms.length) qs.set('extra', state.extraSyms.join(','));
       const data = await apiFetch(`/v1/live/radar?${qs.toString()}`);
-      if (!data) return;
+      const stEl = document.getElementById('live-status-text');
+      if (!data) {
+        state.pollFailures = (state.pollFailures || 0) + 1;
+        if (stEl) {
+          const ageSec = state.tsUtcMs > 0 ? Math.max(1, Math.round((Date.now() - state.tsUtcMs) / 1000)) : 0;
+          stEl.style.color = '#f59e0b';
+          stEl.textContent = ageSec > 0
+            ? `⚠️ 行情拉取超时/重试中（当前显示 ${ageSec}s 前快照）`
+            : '⚠️ 行情连接重试中...';
+        }
+        return;
+      }
+      state.pollFailures = 0;
 
       const elapsedSec = state.lastPollMs > 0 ? Math.max(1, Math.round((Date.now() - state.lastPollMs) / 1000)) : 2;
       state.lastPollMs = Date.now();
@@ -1323,7 +1340,9 @@
         const m = (Object.keys(activeDict[c.sym] || {}).length ? activeDict[c.sym] : state.spot[c.sym]) || {};
         Object.keys(m).forEach(vid => {
           const k = `${c.sym}_${vid}`;
-          const cur = m[vid].last;
+          const q = m[vid];
+          // Track actual executable BBO mid/last so 1s bookTicker updates trigger flash highlights immediately
+          const cur = (q.bid > 0 && q.ask > 0) ? ((q.bid + q.ask) * 0.5) : q.last;
           const prev = state.prevLast[k];
           if (prev !== undefined && cur !== prev) {
             state.flashes[k] = cur > prev ? 'flash-up' : 'flash-down';
@@ -1333,13 +1352,22 @@
       });
 
       const activeVenues = Object.values(state.venueTotals).filter(x => (x?.vol24hU || 0) > 0).length;
+      const btcP = state.perp['BTC'] || {};
+      const ages = PRIMARY_VENUE_IDS
+        .map(vid => btcP[vid]?.fetchedAtMs ? Math.max(0, Date.now() - btcP[vid].fetchedAtMs) : null)
+        .filter(x => x !== null)
+        .sort((a, b) => a - b);
+      const medAgeS = ages.length ? (ages[Math.floor(ages.length / 2)] / 1000).toFixed(1) : '—';
       const tStr = new Date(data.ts_utc_ms || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
-      document.getElementById('live-status-text').textContent = `实时在线 (${activeVenues} 渠道 · ${state.poolMode === 'scan' ? '全市场扫描' : '核心池'} · ${tStr})`;
+      document.getElementById('live-status-text').textContent = `⚡ 极速流 (${activeVenues} 渠道 · 主力延迟 ~${medAgeS}s · ${tStr})`;
       syncToolbarFromProfile();
       renderStableMonitor();
       renderVenueCheckboxes();
       renderTable1(elapsedSec);
       renderTable2();
+      } finally {
+        _pollInFlight = false;
+      }
     }
 
     function renderStableMonitor() {
@@ -1579,10 +1607,14 @@
         state.watchlist = prevWatchlist;
         return;
       }
+      if (res && Array.isArray(res.watchlist)) {
+        state.watchlist = res.watchlist;
+      }
       localStorage.setItem('qdh_watchlist', JSON.stringify(state.watchlist));
-      state.focusSym = s;
-      state.expandedSym = s;
-      document.getElementById('sync-coin-label').textContent = s;
+      const canonSym = (res && Array.isArray(res.watchlist) && res.watchlist.length && !exists) ? res.watchlist[0] : s;
+      state.focusSym = canonSym;
+      state.expandedSym = canonSym;
+      document.getElementById('sync-coin-label').textContent = canonSym;
       await Promise.all([pollLiveQuotes(), pollDossier()]);
     }
 
@@ -2353,13 +2385,14 @@
 
       const allComputed = state.coins.map(c => computeCoin(c, elapsedSec))
         .filter(r => r && Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || (r.signalType === 'anomaly' && Math.abs(r.rawBps) >= minBps)));
-      const hasCoinMatch = qStr ? allComputed.some(r => r.c.sym.includes(qStr)) : false;
+      const coinMatches = (c, q) => c.sym.toUpperCase().includes(q) || (Array.isArray(c.aliases) && c.aliases.some(a => String(a).toUpperCase().includes(q)));
+      const hasCoinMatch = qStr ? allComputed.some(r => coinMatches(r.c, qStr)) : false;
       const rows = allComputed
         .filter(r => {
           if (state.signalFilter === 'exec' && r.signalType !== 'exec') return false;
           if (state.signalFilter === 'anomaly' && r.signalType !== 'anomaly') return false;
           if (!qStr) return true;
-          if (hasCoinMatch) return r.c.sym.includes(qStr);
+          if (hasCoinMatch) return coinMatches(r.c, qStr);
           const buyName = (r.buyV?.name || '').toUpperCase();
           const sellName = (r.sellV?.name || '').toUpperCase();
           return buyName.includes(qStr) || sellName.includes(qStr);
@@ -2558,7 +2591,8 @@
           const q = cQuotes[v.id];
           if (!q || !q.last || q.last <= 0) return;
           if (qStr) {
-            const hay = `${c.sym} ${v.name} ${v.id} ${v.kind} ${q.code || ''}`.toUpperCase();
+            const alStr = Array.isArray(c.aliases) ? c.aliases.join(' ') : '';
+            const hay = `${c.sym} ${alStr} ${v.name} ${v.id} ${v.kind} ${q.code || ''}`.toUpperCase();
             if (!hay.includes(qStr)) return;
           }
           const oiPct = totOi > 0 && q.oiU > 0 ? (q.oiU / totOi * 100) : 0;
@@ -2586,10 +2620,10 @@
         const mult = is1000 ? 1000 : 1;
         const rawDec = is1000 ? Math.max(4, c.dec - 3) : c.dec;
         return `<tr>
-          <th scope="row">${v.name}</th>
-          <td class="mono" style="font-weight:700;" data-label="币种">${c.sym}</td>
-          <td class="c-muted" data-label="类型">${v.kind}</td>
-          <td class="mono" style="font-weight:600;" data-label="本所原始代码">${q.code}</td>
+          <th scope="row">${esc(v.name)}</th>
+          <td class="mono" style="font-weight:700;" data-label="币种">${esc(c.sym)}</td>
+          <td class="c-muted" data-label="类型">${esc(v.kind)}</td>
+          <td class="mono" style="font-weight:600;" data-label="本所原始代码">${esc(q.code)}</td>
           <td class="num" data-label="本所原始买一/卖一">${fmtPx(q.bid * mult, rawDec)} / ${fmtPx(q.ask * mult, rawDec)}</td>
           <td class="num c-accent" style="font-weight:600;" data-label="折算单币价">${fmtPx(q.last, c.dec)}</td>
           <td class="num" style="font-weight:600;" data-label="本所24h成交额">${fmtU(q.vol24hU)}</td>
@@ -2619,7 +2653,8 @@
       const qStr = (document.getElementById('t3-search').value || '').trim().toUpperCase();
       const rows = qStr ? allRows.filter(r => {
         const tags = `${(r.lake_1d_venues || []).length ? '日K' : ''} ${(r.lake_1m_venues || []).length ? '分K' : ''} ${(r.crash_l2_venues || []).length ? 'L2' : ''}`;
-        const hay = `${r.sym} #${r.rank || ''} ${tags}`.toUpperCase();
+        const alStr = Array.isArray(r.aliases) ? r.aliases.join(' ') : '';
+        const hay = `${r.sym} ${alStr} #${r.rank || ''} ${tags}`.toUpperCase();
         return hay.includes(qStr);
       }) : allRows;
 
@@ -2628,7 +2663,7 @@
 
       if (!pageRows.length) {
         const emptyMsg = allRows.length
-          ? `未找到匹配 "${qStr}" 的观察池币种 — 请清空搜索词或通过顶部搜索框加入新币种`
+          ? `未找到匹配 "${esc(qStr)}" 的观察池币种 — 请清空搜索词或通过顶部搜索框加入新币种`
           : '观察池为空 — 请在顶部搜索框或点击表一币种左侧 ☆ 加入观察池';
         document.getElementById('t3-body').innerHTML = `<tr><td colspan="10" class="c-muted" style="padding:18px;">${emptyMsg}</td></tr>`;
         return;
@@ -2654,10 +2689,10 @@
         const lakeCnt = (r.lake_1d_venues || []).length;
         const l2Cnt = (r.crash_l2_venues || []).length;
 
-        return `<tr data-focus-watch="${r.sym}" class="${focused ? 'focused-watch-row' : ''}" style="cursor:pointer;">
+        return `<tr data-focus-watch="${esc(r.sym)}" class="${focused ? 'focused-watch-row' : ''}" style="cursor:pointer;">
           <th scope="row">
             <span class="c-accent" aria-hidden="true">${focused ? '● ' : ''}</span>
-            <span>${r.sym}</span>${rkTxt}
+            <span>${esc(r.sym)}</span>${rkTxt}
           </th>
           <td class="num c-accent" style="font-weight:700;" data-label="公允现价">${fmtPx(r.fair_price, r.dec)}</td>
           <td class="num" data-label="24h/7d/30d">${fmtPct(r.chg_24h_pct, 1)} / ${fmtPct(r.ret_7d_pct, 1)} / ${fmtPct(r.ret_30d_pct, 1)}</td>
@@ -2675,7 +2710,7 @@
               : `<span class="tag-chip c-up">${lakeCnt}所日K</span>${(r.lake_1m_venues || []).length ? `<span class="tag-chip c-accent">${r.lake_1m_venues.length}所分K</span>` : ''}${l2Cnt ? `<span class="tag-chip c-warn">${l2Cnt}路L2</span>` : ''}`}
           </td>
           <td class="num" data-label="操作">
-            <button type="button" class="btn btn-sm" data-remove-watch="${r.sym}">移除</button>
+            <button type="button" class="btn btn-sm" data-remove-watch="${esc(r.sym)}">移除</button>
           </td>
         </tr>`;
       }).join('');
@@ -2692,25 +2727,27 @@
       const res = await apiFetch(`/v1/live/universe?q=${encodeURIComponent(q)}&limit=18`);
       if (!res || !Array.isArray(res.items)) return;
       if (!res.items.length) {
-        uniDrop.innerHTML = `<div class="uni-item c-muted">未找到匹配 "${q}" 的币种</div>`;
+        uniDrop.innerHTML = `<div class="uni-item c-muted">未找到匹配 "${esc(q)}" 的币种</div>`;
         uniDrop.classList.add('open');
         return;
       }
       uniDrop.innerHTML = res.items.map(it => {
         const rk = it.rank ? `#${it.rank}` : '长尾';
+        const alTxt = Array.isArray(it.aliases) && it.aliases.length ? `<span class="c-muted" style="margin-left:4px;font-size:11px;">(${esc(it.aliases.join('/'))})</span>` : '';
+        const sEsc = esc(it.sym);
         const wlBtn = it.in_watchlist
-          ? `<button type="button" class="btn btn-sm" data-uni-pick="${it.sym}" data-uni-add="0" data-uni-tab="t3">已在观察池</button>`
-          : `<button type="button" class="btn btn-sm active" data-uni-pick="${it.sym}" data-uni-add="1" data-uni-tab="t3">★ 加入观察池</button>`;
+          ? `<button type="button" class="btn btn-sm" data-uni-pick="${sEsc}" data-uni-add="0" data-uni-tab="t3">已在观察池</button>`
+          : `<button type="button" class="btn btn-sm active" data-uni-pick="${sEsc}" data-uni-add="1" data-uni-tab="t3">★ 加入观察池</button>`;
         return `<div class="uni-item" role="option">
           <div>
-            <strong class="mono">${it.sym}</strong>
+            <strong class="mono">${sEsc}</strong>${alTxt}
             <span class="tag-chip c-muted" style="margin-left:4px;">${rk}</span>
             <span class="c-muted" style="margin-left:6px;">${it.live_venues}所实时在线</span>
           </div>
           <div class="flex-wrap">
             <span class="mono c-accent">$${fmtPx(it.price, it.dec)}</span>
             <span class="mono c-muted">${fmtU(it.vol24hU)}</span>
-            <button type="button" class="btn btn-sm" data-uni-pick="${it.sym}" data-uni-add="0" data-uni-tab="t1">定位行情</button>
+            <button type="button" class="btn btn-sm" data-uni-pick="${sEsc}" data-uni-add="0" data-uni-tab="t1">定位行情</button>
             ${wlBtn}
           </div>
         </div>`;
@@ -3273,7 +3310,8 @@
     syncToolbarFromProfile();
     renderVenueCheckboxes();
     pollLiveQuotes().then(() => pollDossier());
-    setInterval(pollLiveQuotes, 2500);
+    setInterval(pollLiveQuotes, 1100);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLiveQuotes(); });
     setInterval(pollDossier, 6000);
   </script>
 </body>

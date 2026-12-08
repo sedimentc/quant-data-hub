@@ -203,6 +203,13 @@
     }
     .alert-pill.warn { border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; }
     .alert-pill.crit { border-color: rgba(239, 68, 68, 0.65); color: #fca5a5; }
+    .warmup-strip {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 8px 12px; border-radius: 8px;
+      background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.42);
+      color: #fde68a; font-size: 12px;
+    }
+    .warmup-strip[hidden] { display: none; }
 
     /* Responsive + Sortable Table (modern-web-guidance) */
     .table-wrapper {
@@ -583,6 +590,8 @@
 
     <!-- Live OI Alert Banner (only visible when anomalies fire) -->
     <div id="oi-alert-strip" class="alert-strip empty" role="region" aria-label="实时妖币异常告警"></div>
+    <!-- M5 Cold-Start Warmup Status Banner (polite live region) -->
+    <div id="oi-warmup-strip" class="warmup-strip" role="status" aria-live="polite" hidden></div>
 
     <!-- =========================================================
          VIEW 1: MOTHER OVERVIEW PAGE (All-Market OI & Anomalies)
@@ -1370,6 +1379,19 @@
         : Boolean((data.alert_config_summary || {}).has_webhook || (data.alert_config_summary || {}).has_app_bot);
       updateFeishuAlertButton(data.oi_alert_enabled !== false, hasFeishu, data.global_alert_enabled !== false, data.alert_last_delivery || null);
 
+      // M5: Cold-start polling OI warmup banner
+      const wu = data.oi_warmup || {};
+      const wuEl = $('oi-warmup-strip');
+      if (wuEl) {
+        if (wu.warming_up) {
+          wuEl.hidden = false;
+          wuEl.textContent = '⏳ ' + (wu.message || '数据预热中：轮询交易所持仓尚未完成首轮扫描，缺报币种暂标「缺 X 所」');
+        } else {
+          wuEl.hidden = true;
+          wuEl.textContent = '';
+        }
+      }
+
       // Active OI Alerts strip
       const alerts = data.active_oi_alerts || [];
       const strip = $('oi-alert-strip');
@@ -1430,43 +1452,90 @@
         const tagsHtml = (r.anomaly_tags || []).slice(0, 4).map((t) => {
           const isCritRatioTag = t.startsWith('OI/流通≥') && ratio !== null && ratio >= critThNow;
           const isWarnRatioTag = t.startsWith('OI/流通≥') && ratio !== null && ratio >= warnThNow && ratio < critThNow;
-          const cls = isCritRatioTag || t.includes('控盘') || t.includes('正溢价+正费率') || t.includes('诱套保') || t.includes('掉仓') || t.includes('暂停')
+          const isIslandOrMissingTag = t.includes('现货孤岛') || (t.startsWith('缺') && t.endsWith('所OI'));
+          const cls = !isIslandOrMissingTag && (isCritRatioTag || t.includes('控盘') || t.includes('正溢价+正费率') || t.includes('诱套保') || t.includes('掉仓') || t.includes('暂停'))
             ? 'crit'
-            : (isWarnRatioTag || t.includes('关注') || t.includes('溢价') || t.includes('折价') || t.includes('价差') ? 'warn' : 'accent');
+            : (isIslandOrMissingTag || isWarnRatioTag || t.includes('关注') || t.includes('溢价') || t.includes('折价') || t.includes('价差') ? 'warn' : 'accent');
           return `<span class="badge ${cls}">${esc(t)}</span>`;
         }).join('');
 
         // Stacked venue OI bar + top 3 breakdown (show coin count + USD)
         const vlist = r.venue_oi_list || [];
         const stackBars = vlist.map((v) =>
-          `<div style="width:${Math.max(v.share_pct, 2)}%;background:${VENUE_COLORS[v.id] || '#64748b'};" title="${esc(v.name)}: ${fmtNum(v.oi_coin)} ${esc(r.sym)} / ${fmtU(v.oi_usd)} (${v.share_pct}%)"></div>`
+          `<div style="width:${Math.max(v.share_pct, 2)}%;background:${VENUE_COLORS[v.id] || '#64748b'};" title="${esc(v.name)}: ${fmtNum(v.oi_coin)} ${esc(r.sym)} / ${fmtU(v.oi_usd)} (${v.share_pct}%)${v.oi_status === 'stale' ? ' [含过期缓存估值]' : ''}"></div>`
         ).join('');
         const vTxt = vlist.slice(0, 3).map((v) =>
-          `<span class="vm-item" title="${esc(v.name)}: ${fmtNum(v.oi_coin)} ${esc(r.sym)} / ${fmtU(v.oi_usd)} (${v.share_pct}%)"><span style="color:${VENUE_COLORS[v.id] || '#cbd5e1'}">${esc(v.name)}</span> ${fmtU(v.oi_usd)}</span>`
+          `<span class="vm-item" title="${esc(v.name)}: ${fmtNum(v.oi_coin)} ${esc(r.sym)} / ${fmtU(v.oi_usd)} (${v.share_pct}%)${v.oi_status === 'stale' ? ' [含过期缓存估值]' : ''}"><span style="color:${VENUE_COLORS[v.id] || '#cbd5e1'}">${esc(v.name)}</span> ${fmtU(v.oi_usd)}</span>`
         ).join('');
 
-        const hasBasis = r.max_basis_bps !== null && r.max_basis_bps !== undefined && isFinite(Number(r.max_basis_bps)) && r.basis_mode !== 'none';
+        const hasBasis = r.max_basis_bps !== null && r.max_basis_bps !== undefined && isFinite(Number(r.max_basis_bps)) && r.basis_mode !== 'none' && r.basis_mode !== 'island_only';
         const basisNum = hasBasis ? Number(r.max_basis_bps) : 0;
-        const basisCls = !hasBasis ? 'c-muted' : (Math.abs(basisNum) >= 500 ? (basisNum > 0 ? 'c-down' : 'c-up') : 'c-muted');
+        const isBasisRef = !!r.basis_reference_only;
+        const basisCls = !hasBasis ? 'c-muted' : (isBasisRef ? 'c-muted' : (Math.abs(basisNum) >= 500 ? (basisNum > 0 ? 'c-down' : 'c-up') : 'c-muted'));
+        const islandList = Array.isArray(r.island_spots) ? r.island_spots : [];
+        const svBasis = r.same_venue_basis || null;
         const basisTipParts = [];
-        if (r.pos_basis) basisTipParts.push(`正溢价: ${r.pos_basis.bps >= 0 ? '+' : ''}${r.pos_basis.bps}bp (${r.pos_basis.desc})`);
-        if (r.neg_basis) basisTipParts.push(`折价: ${r.neg_basis.bps >= 0 ? '+' : ''}${r.neg_basis.bps}bp (${r.neg_basis.desc})`);
+        if (hasBasis) basisTipParts.push(`主基差: ${basisNum >= 0 ? '+' : ''}${basisNum}bp (${r.basis_desc || ''})`);
+        if (svBasis && isFinite(Number(svBasis.bps))) basisTipParts.push(`同所基差最大: ${svBasis.name} ${svBasis.bps >= 0 ? '+' : ''}${svBasis.bps}bp${svBasis.dw_closed ? ' [' + svBasis.dw_reason + ']' : ''}`);
+        if (islandList.length) basisTipParts.push(`孤岛现货(未计入主基差): ${islandList.map((x) => x.label).join('；')}`);
+        if (r.pos_basis) basisTipParts.push(`可流通正溢价极值: ${r.pos_basis.bps >= 0 ? '+' : ''}${r.pos_basis.bps}bp (${r.pos_basis.desc})`);
+        if (r.neg_basis) basisTipParts.push(`可流通折价极值: ${r.neg_basis.bps >= 0 ? '+' : ''}${r.neg_basis.bps}bp (${r.neg_basis.desc})`);
         const basisTip = basisTipParts.join(' | ');
+        const basisExtraSub = islandList.length
+          ? `<div class="ov-sub c-warn" style="font-size:9.5px;">🏝️ ${esc(islandList[0].name)}孤岛${islandList[0].dev_pct >= 0 ? '+' : ''}${Number(islandList[0].dev_pct).toFixed(0)}%(${esc(islandList[0].dw_reason)})</div>`
+          : (svBasis && isFinite(Number(svBasis.bps))
+            ? `<div class="ov-sub" style="font-size:9.5px;">同所 ${esc(svBasis.name)} ${svBasis.bps >= 0 ? '+' : ''}${Number(svBasis.bps).toFixed(0)}bp</div>`
+            : '');
 
         const oi1h = r.oi_chg_1h_pct;
         const m1h = r.oi_chg_1h_meta || null;
+        const m15 = r.oi_chg_15m_meta || null;
+        const m4h = r.oi_chg_4h_meta || null;
         const oi1hCls = oi1h === null || oi1h === undefined ? 'c-muted' : (oi1h <= -10 ? 'c-down' : (oi1h >= 10 ? 'c-up' : 'c-fg'));
-        const oi1hTip = m1h
-          ? `实测间隔 ${m1h.actual_minutes} 分钟（目标 60m）· 共同覆盖 ${m1h.common_venue_count}/${m1h.total_venue_count} 所（持仓覆盖率 ${m1h.oi_coverage_pct}%）`
-          : '';
+        const fmtChgTip = (lbl, pctVal, mObj) => {
+          if (pctVal === null || pctVal === undefined || !mObj) return '';
+          const exclTxt = (mObj.excluded_major_names && mObj.excluded_major_names.length)
+            ? ` · 不含 ${mObj.excluded_major_names.join('、')} (占当前 ${mObj.excluded_cur_share_pct}%)`
+            : ((mObj.excluded_names && mObj.excluded_names.length) ? ` · 不含 ${mObj.excluded_names.join('、')}` : '');
+          return `${lbl} ${pctVal >= 0 ? '+' : ''}${Number(pctVal).toFixed(2)}%: 实测 ${mObj.actual_minutes}m · 共同 ${mObj.common_venue_count}/${mObj.total_venue_count} 所 · 覆盖 ${mObj.oi_coverage_pct}%${exclTxt}`;
+        };
+        const oi1hTip = [
+          fmtChgTip('1h', oi1h, m1h),
+          fmtChgTip('15m', r.oi_chg_15m_pct, m15),
+          fmtChgTip('4h', r.oi_chg_4h_pct, m4h),
+        ].filter(Boolean).join(' | ');
+        let oi1hSubHtml = '';
+        if (m1h) {
+          const exclMajor1h = Array.isArray(m1h.excluded_major_names) ? m1h.excluded_major_names : [];
+          if (exclMajor1h.length) {
+            oi1hSubHtml = `<div class="ov-sub c-warn" style="font-size:9.5px;">覆盖${m1h.oi_coverage_pct}%·不含${esc(exclMajor1h.slice(0, 2).join('、'))}</div>`;
+          } else if (Number(m1h.oi_coverage_pct) < 100 || m1h.is_fallback_window) {
+            oi1hSubHtml = `<div class="ov-sub" style="font-size:9.5px;">~${Math.round(m1h.actual_minutes)}m·${m1h.oi_coverage_pct}%</div>`;
+          }
+        }
+
         const hasFMin = r.min_funding_pct !== null && r.min_funding_pct !== undefined && isFinite(Number(r.min_funding_pct));
         const hasFMax = r.max_funding_pct !== null && r.max_funding_pct !== undefined && isFinite(Number(r.max_funding_pct));
         const fMin = hasFMin ? Number(r.min_funding_pct) : 0;
         const fMax = hasFMax ? Number(r.max_funding_pct) : 0;
         const hasF24 = r.min_funding_24h_pct !== null && r.min_funding_24h_pct !== undefined && r.max_funding_24h_pct !== null && r.max_funding_24h_pct !== undefined;
-        const fCls = (hasFMin || hasFMax) && (Math.abs(fMin) >= 0.2 || Math.abs(fMax) >= 0.2) ? 'c-warn' : 'c-muted';
+        const f24SortVal = hasF24 ? Math.max(Math.abs(Number(r.min_funding_24h_pct)), Math.abs(Number(r.max_funding_24h_pct))) : -9999;
+        const unkIvVenues = Array.isArray(r.funding_unknown_interval_venues) ? r.funding_unknown_interval_venues : [];
+        const hasUnkIv = !!r.funding_has_unknown_interval || unkIvVenues.length > 0;
+        const fCls = (hasFMin || hasFMax) && (Math.abs(fMin) >= 0.2 || Math.abs(fMax) >= 0.2 || (hasF24 && f24SortVal >= 0.6)) ? 'c-warn' : 'c-muted';
         const fTip = (hasFMin && hasFMax ? `当期费率: ${fMin.toFixed(4)}% ~ ${fMax.toFixed(4)}%` : '暂无费率') +
-          (hasF24 ? ` | 折算24h外推: ${Number(r.min_funding_24h_pct).toFixed(2)}% ~ ${Number(r.max_funding_24h_pct).toFixed(2)}%（按当期费率外推，仅供跨周期比较，非实际保证收取费用）` : '');
+          (hasF24 ? ` | 折算24h外推: ${Number(r.min_funding_24h_pct).toFixed(2)}% ~ ${Number(r.max_funding_24h_pct).toFixed(2)}%（按真实结算周期折算）` : '') +
+          (unkIvVenues.length ? ` | 部分所周期未知未折算: ${unkIvVenues.join('、')}` : '');
+        const f24SubText = hasF24
+          ? `24h约 ${Number(r.min_funding_24h_pct).toFixed(2)}~${Number(r.max_funding_24h_pct).toFixed(2)}%${hasUnkIv ? ' · 部分周期未知' : ''}`
+          : (hasUnkIv ? '部分所周期未知' : (r.min_funding_interval_h > 0 ? '最短 ' + r.min_funding_interval_h + 'h' : '待确认'));
+
+        const missList = Array.isArray(r.oi_missing_venues) ? r.oi_missing_venues : [];
+        const missNames = Array.isArray(r.oi_missing_venue_names) && r.oi_missing_venue_names.length ? r.oi_missing_venue_names : missList;
+        const staleList = Array.isArray(r.oi_stale_venues) ? r.oi_stale_venues : [];
+        const staleNames = Array.isArray(r.oi_stale_venue_names) && r.oi_stale_venue_names.length ? r.oi_stale_venue_names : staleList;
+        const isPartialMissing = !!r.oi_partial_missing || missList.length > 0;
+        const isTradFiOnly = !!r.is_stock_rwa && !r.is_transferable_rwa;
 
         const aliasTip = (r.merged_aliases && r.merged_aliases.length)
           ? `已自动合并跨所代码: ${r.merged_aliases.join(', ')}`
@@ -1490,21 +1559,21 @@
           </td>
           <td class="num" data-label="OI / 流通" data-value="${effRatioForBar === null ? -1 : effRatioForBar}">
             <div class="ratio-wrap">
-              <strong class="${ratioCls}" title="${primaryRef ? esc('实际流通量未核清，参考 ' + primaryRef.label + ' ' + fmtNum(primaryRef.circ) + (totRef ? '；按总发行 ' + fmtNum(totRef.circ) + ' 计 ' + totRef.oi_to_circ_pct.toFixed(1) + '%' : '')) : (r.is_stock_rwa ? '传统股票 / ETF / Pre-IPO / 商品合成合约，不计加密货币流通量占比' : '')}">${ratio !== null ? ratio.toFixed(1) + '%' : (primaryRef ? '参考 ' + primaryRef.oi_to_circ_pct.toFixed(1) + '%' : (r.is_stock_rwa ? '股票/商品' : '无数据'))}</strong>
+              <strong class="${isPartialMissing && ratio === null ? 'c-warn' : ratioCls}" title="${isPartialMissing && ratio === null ? esc('缺 ' + missNames.join('、') + ' 持仓，暂不在残缺合计上计算 OI/流通') : (primaryRef ? esc('实际流通量未核清，参考 ' + primaryRef.label + ' ' + fmtNum(primaryRef.circ) + (totRef ? '；按总发行 ' + fmtNum(totRef.circ) + ' 计 ' + totRef.oi_to_circ_pct.toFixed(1) + '%' : '')) : (isTradFiOnly ? '传统股票 / ETF / Pre-IPO / 商品合成合约，不计加密货币流通量占比' : ''))}">${ratio !== null ? ratio.toFixed(1) + '%' : (isPartialMissing ? '部分缺报' : (primaryRef ? '参考 ' + primaryRef.oi_to_circ_pct.toFixed(1) + '%' : (isTradFiOnly ? '股票/商品' : '无数据')))}</strong>
               <div class="ratio-bar"><div class="ratio-fill" style="width:${ratioBarW}%;background:${ratioColor};${primaryRef ? 'opacity:0.65;' : ''}"></div></div>
-              ${primaryRef ? `<div class="ov-sub" style="font-size:9.5px;">待核·${esc(primaryRef.label)}</div>` : ''}
+              ${isPartialMissing && ratio === null ? `<div class="ov-sub c-warn" style="font-size:9.5px;">缺${missList.length}所</div>` : (primaryRef ? `<div class="ov-sub" style="font-size:9.5px;">待核·${esc(primaryRef.label)}</div>` : '')}
             </div>
           </td>
           <td class="num" data-label="总持仓 (单边)" data-value="${r.total_oi_usd || 0}">
             <div class="cell-stack">
-              <div><b>${fmtU(r.total_oi_usd)}</b></div>
-              <div class="ov-sub">${r.total_oi_coin > 0 ? (vlist.some(v => v.oi_coin_estimated) ? '≈' : '') + fmtNum(r.total_oi_coin) : '无数据'} · ${vlist.length}所</div>
+              <div><b>${r.total_oi_usd > 0 ? fmtU(r.total_oi_usd) : (isPartialMissing ? '待补齐' : fmtU(0))}</b></div>
+              <div class="ov-sub">${r.total_oi_coin > 0 ? ((vlist.some(v => v.oi_coin_estimated) || staleList.length > 0) ? '≈' : '') + fmtNum(r.total_oi_coin) : '无数据'} · ${vlist.length}所${missList.length ? ` <span class="badge warn" style="font-size:9.5px;padding:0 4px;" title="${esc('缺报交易所: ' + missNames.join('、'))}">缺${missList.length}所</span>` : ''}${staleList.length ? ` <span class="badge accent" style="font-size:9.5px;padding:0 4px;" title="${esc('含上次有效币数×当前标记价估算: ' + staleNames.join('、'))}">≈含过期</span>` : ''}</div>
             </div>
           </td>
           <td class="num ov-wrap" data-label="流通 / 市值" data-value="${r.market_cap_usd || 0}">
             <div class="cell-stack">
-              <div>${r.effective_circ_supply ? fmtNum(r.effective_circ_supply) : (primaryRef ? `<span class="c-warn">待核实</span>` : (r.is_stock_rwa ? '<span class="c-muted">TradFi</span>' : '无数据'))}</div>
-              <div class="ov-sub">${r.market_cap_usd > 0 ? fmtU(r.market_cap_usd) + ' · ' + esc(r.circ_source) : (primaryRef ? `参考${fmtNum(primaryRef.circ)}` : (r.is_stock_rwa ? '美股/商品' : esc(r.circ_source || '无市值')))}</div>
+              <div>${r.effective_circ_supply ? fmtNum(r.effective_circ_supply) : (primaryRef ? `<span class="c-warn">待核实</span>` : (isTradFiOnly ? '<span class="c-muted">TradFi</span>' : '无数据'))}</div>
+              <div class="ov-sub">${r.market_cap_usd > 0 ? fmtU(r.market_cap_usd) + ' · ' + esc(r.circ_source) : (primaryRef ? `参考${fmtNum(primaryRef.circ)}` : (isTradFiOnly ? esc(r.circ_source || '股票/Pre-IPO类') : esc(r.circ_source || '无市值')))}</div>
             </div>
           </td>
           <td class="ov-wrap" data-label="各所 OI 分布">
@@ -1513,24 +1582,26 @@
               <div class="venue-mini">${vTxt || '—'}</div>
             </div>
           </td>
-          <td class="num ov-wrap" data-label="最大价差" data-value="${hasBasis ? Math.abs(basisNum) : -1}" title="${esc(basisTip)}">
+          <td class="num ov-wrap" data-label="最大价差" data-value="${hasBasis && !isBasisRef ? Math.abs(basisNum) : -1}" title="${esc(basisTip)}">
             <div class="cell-stack">
             ${hasBasis
-              ? `<div class="${basisCls}"><b>${basisNum >= 0 ? '+' : ''}${basisNum.toFixed(0)}bp</b> <span style="font-size:10.5px;">(${(basisNum / 100).toFixed(1)}%)</span></div>
-                 <div class="ov-sub">${esc((r.basis_desc || '—').replace(/合约/g, '合').replace(/现货/g, '现'))}</div>`
-              : `<div class="c-muted"><b>—</b></div><div class="ov-sub">无基准</div>`}
+              ? `<div class="${basisCls}"><b>${basisNum >= 0 ? '+' : ''}${basisNum.toFixed(0)}bp</b> <span style="font-size:10.5px;">(${(basisNum / 100).toFixed(1)}%${isBasisRef ? '·参考' : ''})</span></div>
+                 <div class="ov-sub">${esc((r.basis_desc || '—').replace(/合约/g, '合').replace(/现货/g, '现'))}</div>${basisExtraSub}`
+              : (islandList.length
+                ? `<div class="c-warn"><b>现货孤岛</b></div>${basisExtraSub}`
+                : `<div class="c-muted"><b>—</b></div><div class="ov-sub">无基准</div>`)}
             </div>
           </td>
-          <td class="num" data-label="费率区间" data-value="${Math.max(Math.abs(fMin), Math.abs(fMax))}">
+          <td class="num" data-label="费率区间" data-value="${f24SortVal}">
             <div class="cell-stack">
               <div class="${fCls}" title="${esc(fTip)}">${(hasFMin && hasFMax) ? `${fMin.toFixed(2)}% ~ ${fMax.toFixed(2)}%` : '—'}</div>
-              <div class="ov-sub" title="${esc(fTip)}">${hasF24 ? `24h约 ${Number(r.min_funding_24h_pct).toFixed(1)}~${Number(r.max_funding_24h_pct).toFixed(1)}%` : (r.min_funding_interval_h > 0 ? '最短 ' + r.min_funding_interval_h + 'h' : '待确认')}</div>
+              <div class="ov-sub ${!hasF24 && hasUnkIv ? 'c-warn' : ''}" title="${esc(fTip)}">${esc(f24SubText)}</div>
             </div>
           </td>
           <td class="num" data-label="1h OI" data-value="${oi1h === null || oi1h === undefined ? -9999 : oi1h}" title="${esc(oi1hTip)}">
             <div class="cell-stack">
               <span class="${oi1hCls}">${oi1h === null || oi1h === undefined ? '积累' : fmtPct(oi1h)}</span>
-              ${m1h && m1h.is_fallback_window ? `<div class="ov-sub" style="font-size:9.5px;">~${Math.round(m1h.actual_minutes)}m·${m1h.oi_coverage_pct}%</div>` : ''}
+              ${oi1hSubHtml}
             </div>
           </td>
           <td class="num" data-label="1m 高频">
@@ -2783,8 +2854,9 @@
         return;
       }
       _dwRouteLookup = routes;
+      const wPre = status.watcher || {};
       const venues = new Set(['binance', 'bybit', 'gate', 'bitget', 'mexc', 'kucoin']);
-      if ((status.watcher || {}).okx_status === 'active') venues.add('okx');
+      if (wPre.okx_status === 'active' || status.venue_notes?.okx || status.errors?.okx) venues.add('okx');
       const labels = {...VENUE_LABELS};
       for (const r of routes) {
         venues.add(r.venue);
@@ -2849,11 +2921,14 @@
       }).join('');
       const w = status.watcher || {};
       const wTxt = w.tracked_routes ? ` · 24×7 每${Math.round((w.interval_sec || 180) / 60)}分钟全市场巡检（追踪 ${Number(w.tracked_routes).toLocaleString()} 条通道）` : '';
-      const activeSrcList = ['Binance 现货/Alpha'];
-      if (w.okx_status === 'active') activeSrcList.push('OKX');
-      if (w.bybit_status === 'active') activeSrcList.push('Bybit');
-      activeSrcList.push('Gate', 'Bitget', 'MEXC', 'KuCoin', 'HTX');
-      const dwSources = `充提源（${activeSrcList.join(' · ')}）`;
+      const srcParts = ['Binance 现货/Alpha'];
+      if (w.bybit_status === 'active') srcParts.push('Bybit');
+      if (w.okx_status === 'active') srcParts.push('OKX');
+      srcParts.push('Gate', 'Bitget', 'MEXC', 'KuCoin', 'HTX');
+      if (w.bybit_status === 'partial' || w.bybit_status === 'missing_secret') srcParts.push('Bybit 待补 Secret');
+      if (w.okx_status === 'missing_passphrase') srcParts.push('OKX 待补 Passphrase');
+      const hasSignedDw = w.bybit_status === 'active' || w.okx_status === 'active';
+      const dwSources = `${hasSignedDw ? '充提源' : '公开充提源'}（${srcParts.join(' · ')}）`;
       $('dt-dw-summary').textContent = isStockNoChain
         ? '🏛️ 该标的为股票 / Pre-IPO / 传统资产代币化合约，不属于某条链上的可提现加密货币，无跨所链上充提通道（不触发充提暂停告警）'
         : `${dwSources}· 已取得 ${routes.length} 条记录${wTxt} · 点击状态格看明细与开关时间轴`;
@@ -2898,13 +2973,27 @@
       if (ratio !== null && ratio >= 80) bdg.push(`<span class="badge crit">高占比 OI/流通 ${ratio.toFixed(1)}%</span>`);
       else if (ratio !== null && ratio >= 50) bdg.push(`<span class="badge warn">较高 OI/流通 ${ratio.toFixed(1)}%</span>`);
       else if (primaryRef) bdg.push(`<span class="badge warn">参考 OI/流通 ${primaryRef.oi_to_circ_pct.toFixed(1)}% (流通未核实)</span>`);
-      const hasDtBasis = d.max_basis_bps !== null && d.max_basis_bps !== undefined && isFinite(Number(d.max_basis_bps)) && d.basis_mode !== 'none';
+      const hasDtBasis = d.max_basis_bps !== null && d.max_basis_bps !== undefined && isFinite(Number(d.max_basis_bps)) && d.basis_mode !== 'none' && d.basis_mode !== 'island_only';
       const dtBasisNum = hasDtBasis ? Number(d.max_basis_bps) : 0;
-      if (hasDtBasis && Math.abs(dtBasisNum) >= 500) {
+      const dtBasisRef = !!d.basis_reference_only;
+      const dtIslands = Array.isArray(d.island_spots) ? d.island_spots : [];
+      const dtSvBasis = d.same_venue_basis || null;
+      const dtMissNames = Array.isArray(d.oi_missing_venue_names) && d.oi_missing_venue_names.length ? d.oi_missing_venue_names : (d.oi_missing_venues || []);
+      const dtStaleNames = Array.isArray(d.oi_stale_venue_names) && d.oi_stale_venue_names.length ? d.oi_stale_venue_names : (d.oi_stale_venues || []);
+      const dtIsTradFiOnly = !!d.is_stock_rwa && !d.is_transferable_rwa;
+      if (hasDtBasis && !dtBasisRef && Math.abs(dtBasisNum) >= 500) {
         const bLbl = d.basis_mode === 'cross_perp' ? '跨所合约价差' : (dtBasisNum >= 0 ? '期现溢价' : '期现折价');
         bdg.push(`<span class="badge crit">${bLbl} ${(dtBasisNum / 100).toFixed(2)}%</span>`);
       }
-      if (d.pos_premium_pos_funding && d.pos_basis && Number(d.pos_basis.bps) >= 500) {
+      if (dtIslands.length) {
+        bdg.push(`<span class="badge warn">🏝️ ${esc(dtIslands[0].label)}</span>`);
+      }
+      if (dtMissNames.length) {
+        bdg.push(`<span class="badge warn">缺 ${dtMissNames.length} 所 OI（${esc(dtMissNames.join('、'))}）</span>`);
+      } else if (dtStaleNames.length) {
+        bdg.push(`<span class="badge accent">≈ 含过期持仓估值（${esc(dtStaleNames.join('、'))}）</span>`);
+      }
+      if (d.pos_premium_pos_funding && !dtBasisRef && hasDtBasis && dtBasisNum >= 500) {
         bdg.push(`<span class="badge crit">正溢价+触发腿正费率</span>`);
       }
       const dwSt = d.dw_status || {};
@@ -2921,42 +3010,55 @@
       hfBtn.classList.toggle('active', !!d.is_high_freq);
 
       const m1hDt = d.oi_chg_1h_meta || null;
+      const dtExclMajor = (m1hDt && Array.isArray(m1hDt.excluded_major_names)) ? m1hDt.excluded_major_names : [];
       const dt1hTitle = m1hDt
-        ? `实测间隔 ${m1hDt.actual_minutes} 分钟（目标 60m）· 共同覆盖 ${m1hDt.common_venue_count}/${m1hDt.total_venue_count} 所（持仓覆盖率 ${m1hDt.oi_coverage_pct}%）`
+        ? `实测间隔 ${m1hDt.actual_minutes} 分钟（目标 60m）· 共同覆盖 ${m1hDt.common_venue_count}/${m1hDt.total_venue_count} 所（持仓覆盖率 ${m1hDt.oi_coverage_pct}%${dtExclMajor.length ? ' · 不含 ' + dtExclMajor.join('、') : ''}）`
         : '';
-      const dt1hExtra = m1hDt ? ` (${Math.round(Number(m1hDt.actual_minutes))}m·${Number(m1hDt.oi_coverage_pct)}%覆盖)` : '';
-      let basisSecondaryHtml = '';
-      if (d.basis_mode === 'perp_vs_spot' && d.pos_basis && d.neg_basis) {
-        const pB = d.pos_basis, nB = d.neg_basis;
-        basisSecondaryHtml = `<span style="display:block;margin-top:2px;">正溢价 ${pB.bps >= 0 ? '+' : ''}${pB.bps}bp (${esc(pB.desc)}) · 折价 ${nB.bps >= 0 ? '+' : ''}${nB.bps}bp (${esc(nB.desc)})</span>`;
+      const dt1hExtra = m1hDt
+        ? ` (${Math.round(Number(m1hDt.actual_minutes))}m·${Number(m1hDt.oi_coverage_pct)}%覆盖${dtExclMajor.length ? '·不含' + dtExclMajor.slice(0, 2).join('、') : ''})`
+        : '';
+      const basisSubLines = [];
+      if (dtSvBasis && isFinite(Number(dtSvBasis.bps))) {
+        basisSubLines.push(`同所最大：${esc(dtSvBasis.name)} ${dtSvBasis.bps >= 0 ? '+' : ''}${dtSvBasis.bps}bp${dtSvBasis.dw_closed ? ' (' + esc(dtSvBasis.dw_reason) + ')' : ''}`);
       }
+      if (dtIslands.length) {
+        basisSubLines.push(`孤岛现货：${dtIslands.slice(0, 2).map((x) => esc(x.label)).join(' · ')}`);
+      } else if (d.basis_mode === 'perp_vs_spot' && d.pos_basis && d.neg_basis) {
+        const pB = d.pos_basis, nB = d.neg_basis;
+        basisSubLines.push(`可流通极值：+${pB.bps}bp (${esc(pB.desc)}) / ${nB.bps}bp (${esc(nB.desc)})`);
+      }
+      const basisSecondaryHtml = basisSubLines.length
+        ? `<span style="display:block;margin-top:2px;">${basisSubLines.join(' ｜ ')}</span>`
+        : '';
 
       $('dt-kpis').innerHTML = `
         <div class="kpi-card">
           <span class="kpi-label">合约公允价 / 隐含价</span>
           <span class="kpi-val">$${fmtPx(d.fair_price)}</span>
-          <span class="kpi-sub">最低合格现货 ${d.ref_spot_min > 0 ? '$' + fmtPx(d.ref_spot_min) : '无'} · 隐含 $${fmtPx(d.implied_price)}</span>
+          <span class="kpi-sub">可流通现货共识 ${d.ref_spot_consensus > 0 ? '$' + fmtPx(d.ref_spot_consensus) : (d.ref_spot_min > 0 ? '$' + fmtPx(d.ref_spot_min) : '无')} · 隐含 $${fmtPx(d.implied_price)}</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">已覆盖交易所单边 OI 合计</span>
           <span class="kpi-val">${d.total_oi_usd > 0 ? fmtU(d.total_oi_usd) : '无数据'}</span>
-          <span class="kpi-sub" title="${esc(dt1hTitle)}">${d.total_oi_coin > 0 ? (oiRows.some(v => v.oi_coin_estimated) ? '≈ ' : '') + fmtNum(d.total_oi_coin) + ' ' + esc(d.sym) : '无数据'} · ${oiRows.length} 所 · <span style="white-space:nowrap;">1h ${d.oi_chg_1h_pct !== null && d.oi_chg_1h_pct !== undefined ? fmtPct(d.oi_chg_1h_pct) + esc(dt1hExtra) : '积累中'}</span></span>
+          <span class="kpi-sub" title="${esc(dt1hTitle)}">${d.total_oi_coin > 0 ? ((oiRows.some(v => v.oi_coin_estimated) || dtStaleNames.length > 0) ? '≈ ' : '') + fmtNum(d.total_oi_coin) + ' ' + esc(d.sym) : '无数据'} · ${oiRows.length} 所${dtMissNames.length ? ` (缺${dtMissNames.length}所)` : (dtStaleNames.length ? ' (≈含过期)' : '')} · <span style="white-space:nowrap;">1h ${d.oi_chg_1h_pct !== null && d.oi_chg_1h_pct !== undefined ? fmtPct(d.oi_chg_1h_pct) + esc(dt1hExtra) : '积累中'}</span></span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">单边 OI / 有效流通量</span>
-          <span class="kpi-val ${ratioCls}">${ratio !== null ? ratio.toFixed(1) + '%' : (primaryRef ? `参考 ${primaryRef.oi_to_circ_pct.toFixed(1)}%` : (d.is_stock_rwa ? '股票/商品' : '无数据'))}</span>
+          <span class="kpi-val ${d.oi_partial_missing && ratio === null ? 'c-warn' : ratioCls}">${ratio !== null ? ratio.toFixed(1) + '%' : (d.oi_partial_missing ? '部分缺报' : (primaryRef ? `参考 ${primaryRef.oi_to_circ_pct.toFixed(1)}%` : (dtIsTradFiOnly ? '股票/商品' : '无数据')))}</span>
           <span class="kpi-sub">${
-            d.effective_circ_supply
-              ? `流通量 ${fmtNum(d.effective_circ_supply)} · ${esc(d.circ_source)}<button type="button" class="kpi-jump-btn" data-jump-supply="1">切换口径↓</button>`
-              : (primaryRef
-                ? `<span>当前按 <b>${esc(primaryRef.label)} ${fmtNum(primaryRef.circ)}</b>（未核实）<button type="button" class="kpi-confirm-btn" data-quick-adopt="${esc(primaryRef.source)}" data-adopt-circ="${primaryRef.circ}">✓ 确认采用</button></span>${otherRefs.length ? `<span style="display:block;margin-top:2px;">对比：${otherRefs.map((x) => `${esc(x.label)} ${fmtNum(x.circ)}→${x.oi_to_circ_pct.toFixed(0)}%`).join(' · ')} <button type="button" class="kpi-jump-btn" data-jump-supply="1">其他口径↓</button></span>` : `<button type="button" class="kpi-jump-btn" data-jump-supply="1">其他口径↓</button>`}`
-                : (d.is_stock_rwa ? '传统股票 / ETF / Pre-IPO / 商品合成合约，不计加密流通占比' : esc(d.circ_source || '无数据')))
+            d.oi_partial_missing && ratio === null
+              ? `缺 ${esc(dtMissNames.join('、'))} 持仓，待补齐后再算正式 OI/流通`
+              : (d.effective_circ_supply
+                ? `流通量 ${fmtNum(d.effective_circ_supply)} · ${esc(d.circ_source)}<button type="button" class="kpi-jump-btn" data-jump-supply="1">切换口径↓</button>`
+                : (primaryRef
+                  ? `<span>当前按 <b>${esc(primaryRef.label)} ${fmtNum(primaryRef.circ)}</b>（未核实）<button type="button" class="kpi-confirm-btn" data-quick-adopt="${esc(primaryRef.source)}" data-adopt-circ="${primaryRef.circ}">✓ 确认采用</button></span>${otherRefs.length ? `<span style="display:block;margin-top:2px;">对比：${otherRefs.map((x) => `${esc(x.label)} ${fmtNum(x.circ)}→${x.oi_to_circ_pct.toFixed(0)}%`).join(' · ')} <button type="button" class="kpi-jump-btn" data-jump-supply="1">其他口径↓</button></span>` : `<button type="button" class="kpi-jump-btn" data-jump-supply="1">其他口径↓</button>`}`
+                  : (dtIsTradFiOnly ? esc(d.circ_source || '股票 / Pre-IPO 类（无链上流通量）') : esc(d.circ_source || '无数据'))))
           }</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">${d.basis_mode === 'cross_perp' ? '最大跨所合约价差' : (d.basis_mode === 'none' ? '合约-现货价差' : '最大合约-现货价差')}</span>
-          <span class="kpi-val ${!hasDtBasis ? 'c-muted' : (Math.abs(dtBasisNum) >= 500 ? 'c-down' : 'c-warn')}">${hasDtBasis ? `${dtBasisNum >= 0 ? '+' : ''}${dtBasisNum.toFixed(0)} bps` : '—'}</span>
-          <span class="kpi-sub">${hasDtBasis ? `${(dtBasisNum / 100).toFixed(2)}%${d.basis_desc ? ' · ' + esc(d.basis_desc) : ''}` : '无合格基准（单所且无现货）'} · 市值 ${d.market_cap_usd > 0 ? fmtU(d.market_cap_usd) : (d.is_stock_rwa ? '美股/Pre-IPO' : '无数据')}${basisSecondaryHtml}</span>
+          <span class="kpi-label">${d.basis_mode === 'cross_perp' ? '最大跨所合约价差' : (d.basis_mode === 'island_only' ? '现货孤岛偏离（停充停提）' : '可流通主基差（合约共识 vs 现货共识）')}</span>
+          <span class="kpi-val ${!hasDtBasis ? (dtIslands.length ? 'c-warn' : 'c-muted') : (dtBasisRef ? 'c-muted' : (Math.abs(dtBasisNum) >= 500 ? 'c-down' : 'c-warn'))}">${hasDtBasis ? `${dtBasisNum >= 0 ? '+' : ''}${dtBasisNum.toFixed(0)} bps${dtBasisRef ? ' (参考)' : ''}` : (dtIslands.length ? '孤岛隔离' : '—')}</span>
+          <span class="kpi-sub">${hasDtBasis ? `${(dtBasisNum / 100).toFixed(2)}%${d.basis_desc ? ' · ' + esc(d.basis_desc) : ''}` : (dtIslands.length ? esc(dtIslands[0].label) : '无合格可流通基准')} · 市值 ${d.market_cap_usd > 0 ? fmtU(d.market_cap_usd) : (dtIsTradFiOnly ? '股票/Pre-IPO类' : '无数据')}${basisSecondaryHtml}</span>
         </div>
       `;
 
@@ -3085,24 +3187,27 @@
         ${cexWallets.length ? `<span class="pt-item"><span class="pt-k">已识别链上所钱包</span><span class="pt-v warn">${cexWalletSummary}</span></span>` : ''}
       `;
       $('dt-spot-body').innerHTML = sRows.length ? sRows.map((s) => {
-        const excluded = s.price_mismatch || s.synthetic_closed_spot || (s.quote_quality && s.quote_quality !== 'ok');
-        const trigSpotBadge = s.is_basis_trigger && hasDtBasis && Math.abs(dtBasisNum) >= 200
-          ? ' <span class="badge accent" title="当前最大价差的现货参考腿">触发腿</span>'
+        const isDwClosed = s.dw_transferable === false;
+        const excluded = s.price_mismatch || s.synthetic_closed_spot || (s.quote_quality && s.quote_quality !== 'ok') || isDwClosed;
+        const trigSpotBadge = !isDwClosed && s.is_basis_trigger && hasDtBasis && Math.abs(dtBasisNum) >= 200
+          ? ' <span class="badge accent" title="当前主基差的可流通现货参考腿">可流通参考</span>'
           : '';
         const badge = s.synthetic_closed_spot
           ? '<span class="badge warn">站内股票凭证·不可充提·未计溢价</span>'
           : (s.price_mismatch ? '<span class="badge warn">同名异价未计溢价</span>'
-            : (s.quote_quality && s.quote_quality !== 'ok' ? `<span class="badge warn">${esc(s.quote_quality_reason || s.quote_quality)}·未计溢价</span>` : ''));
-        const perpVsSpotBps = (!excluded && s.last > 0 && d.fair_price > 0)
+            : (s.quote_quality && s.quote_quality !== 'ok' ? `<span class="badge warn">${esc(s.quote_quality_reason || s.quote_quality)}·未计溢价</span>`
+              : (s.is_island_spot ? `<span class="badge warn">🏝️ ${esc(s.island_label || (s.dw_closed_reason + '·孤岛隔离'))}</span>`
+                : (isDwClosed ? `<span class="badge warn">${esc(s.dw_closed_reason || '充提受限')}·未计主基差</span>` : ''))));
+        const perpVsSpotBps = (!s.price_mismatch && !s.synthetic_closed_spot && (!s.quote_quality || s.quote_quality === 'ok') && s.last > 0 && d.fair_price > 0)
           ? ((d.fair_price - s.last) / s.last * 10000.0)
           : null;
-        const basisCls = perpVsSpotBps === null ? 'c-muted' : (Math.abs(perpVsSpotBps) >= 500 ? 'c-down' : (perpVsSpotBps > 0 ? 'c-warn' : 'c-up'));
+        const basisCls = perpVsSpotBps === null || isDwClosed ? 'c-muted' : (Math.abs(perpVsSpotBps) >= 500 ? 'c-down' : (perpVsSpotBps > 0 ? 'c-warn' : 'c-up'));
         const chgCls = (s.chg_24h_pct || 0) >= 0 ? 'c-up' : 'c-down';
-        const volShare = (!excluded && totSpotVol > 0) ? ((Number(s.vol_24h_usd) || 0) / totSpotVol * 100.0) : null;
+        const volShare = (!s.price_mismatch && !s.synthetic_closed_spot && totSpotVol > 0) ? ((Number(s.vol_24h_usd) || 0) / totSpotVol * 100.0) : null;
         const wCoin = Number(s.wallet_holding_coin) || 0;
         const wChain = (s.wallet_holding_chains || []).join('/');
         return `
-          <tr style="${excluded ? 'opacity:0.68;' : ''}">
+          <tr style="${excluded ? 'opacity:0.74;' : ''}">
             <th scope="row">
               <span style="color:${VENUE_COLORS[s.venue] || '#34d399'}">●</span> ${esc(s.name)}${trigSpotBadge}
               ${badge ? `<small class="oi-method">${badge}</small>` : ''}
@@ -3112,7 +3217,7 @@
             <td data-label="现货代码" class="mono c-muted">${esc(s.code)}</td>
             <td data-label="现货最新价" class="num"><b class="c-up">$${fmtPx(s.last)}</b></td>
             <td data-label="买一 / 卖一价" class="num c-muted">${s.bid > 0 ? '$' + fmtPx(s.bid) : '—'} / ${s.ask > 0 ? '$' + fmtPx(s.ask) : '—'}</td>
-            <td data-label="相对合约溢价" class="num ${basisCls}">${perpVsSpotBps === null ? '未计溢价' : (perpVsSpotBps >= 0 ? '+' : '') + perpVsSpotBps.toFixed(1) + ' bps (' + (perpVsSpotBps / 100).toFixed(2) + '%)'}</td>
+            <td data-label="相对合约溢价" class="num ${basisCls}">${perpVsSpotBps === null ? '未计溢价' : (perpVsSpotBps >= 0 ? '+' : '') + perpVsSpotBps.toFixed(1) + ' bps (' + (perpVsSpotBps / 100).toFixed(2) + '%)' + (isDwClosed ? ' [孤岛未计主基差]' : '')}</td>
             <td data-label="24h 涨跌幅" class="num ${chgCls}">${fmtPct(s.chg_24h_pct)}</td>
             <td data-label="24h 成交额 / 币数" class="num">
               <div class="cell-stack">

@@ -1681,31 +1681,50 @@ def get_recent_oi_changes() -> dict[str, dict[str, Any]]:
                     excluded_prev_only = sorted(
                         v for v, pv in eff_prev.items() if pv > 0.0 and v not in common_set
                     )
-                    excluded_share = (
+                    all_excluded = sorted(
+                        set(excluded_cur) | set(excluded_prev_only),
+                        key=lambda v: -max(
+                            (cur_valid.get(v, 0.0) / cur_total) if cur_total > 0 else 0.0,
+                            (float(eff_prev.get(v, 0.0) or 0.0) / prev_total) if prev_total > 0 else 0.0,
+                        ),
+                    )
+                    excluded_cur_share = (
                         round(sum(cur_valid[v] for v in excluded_cur) / cur_total * 100.0, 1)
                         if (cur_total > 0 and excluded_cur)
                         else 0.0
                     )
+                    excluded_prev_share = (
+                        round(sum(float(eff_prev.get(v, 0.0) or 0.0) for v in excluded_prev_only) / prev_total * 100.0, 1)
+                        if (prev_total > 0 and excluded_prev_only)
+                        else 0.0
+                    )
+                    excluded_share = max(excluded_cur_share, excluded_prev_share)
                     cov_pct = round(min(prev_cov, cur_cov), 1)
-                    if excluded_cur or excluded_prev_only or len(common_vids) < len(cur_valid):
+                    union_venue_cnt = len(set(cur_valid.keys()) | {v for v, pv in eff_prev.items() if pv > 0.0})
+                    if all_excluded or len(common_vids) < union_venue_cnt:
                         cov_pct = min(cov_pct, 99.9)
                     excluded_major: list[str] = []
-                    if excluded_share > 10.0 and cur_total > 0:
+                    if excluded_share > 10.0:
                         excluded_major = [
-                            v for v in excluded_cur if (cur_valid[v] / cur_total * 100.0) >= 10.0
+                            v
+                            for v in all_excluded
+                            if (
+                                (cur_total > 0 and (cur_valid.get(v, 0.0) / cur_total * 100.0) >= 10.0)
+                                or (prev_total > 0 and (float(eff_prev.get(v, 0.0) or 0.0) / prev_total * 100.0) >= 10.0)
+                            )
                         ]
                         if not excluded_major:
-                            excluded_major = excluded_cur[:3]
+                            excluded_major = all_excluded[:3]
                     best_meta = {
                         "actual_minutes": actual_min,
                         "target_minutes": target_min,
                         "common_venues": sorted(common_vids),
                         "common_venue_count": len(common_vids),
-                        "total_venue_count": len(cur_valid),
+                        "total_venue_count": union_venue_cnt,
                         "oi_coverage_pct": cov_pct,
                         "prev_coverage_pct": round(prev_cov, 1),
                         "cur_coverage_pct": round(cur_cov, 1),
-                        "excluded_venues": excluded_cur,
+                        "excluded_venues": all_excluded,
                         "excluded_cur_share_pct": excluded_share,
                         "excluded_major_venues": excluded_major,
                         "is_fallback_window": abs(elapsed - delta_ms) > (delta_ms * 0.20),
@@ -2114,6 +2133,7 @@ def query_coin_oi_history(
         sv for sv, sq in (smap or {}).items()
         if _f(sq.get("last")) > 0 and sv not in closed_dw_venues
     ]
+    open_spot_set = set(open_spot_venues)
     all_spots_stranded = bool(smap) and bool(closed_dw_venues) and not open_spot_venues
     no_real_spot_rwa = (not smap) and (is_non_crypto_rwa(sym_u) or is_gate_synthetic_spot(sym_u))
     spot_hist_map, spot_b_ms = ({}, 300_000) if (no_real_spot_rwa or all_spots_stranded) else _fetch_spot_min_history_cached(
@@ -2153,7 +2173,9 @@ def query_coin_oi_history(
                 tot_usd += cur_v["oi_usd"]
                 if cur_v["price"] > 0:
                     pxs.append(cur_v["price"])
-                if not no_real_spot_rwa and not all_spots_stranded and ex not in closed_dw_venues:
+                if (not no_real_spot_rwa and not all_spots_stranded) and (
+                    (ex in open_spot_set) if open_spot_set else (ex not in closed_dw_venues)
+                ):
                     if cur_v["spot"] > 0:
                         spots.append(cur_v["spot"])
                     if cur_v["basis_bps"] is not None:
@@ -2185,7 +2207,8 @@ def query_coin_oi_history(
                 spots = [sp for sp in spots if 0.04 <= (sp / med_px) <= 25.0]
             if spots:
                 sp_s = sorted(spots)
-                ref_sp = sp_s[len(sp_s) // 2]
+                n_sp = len(sp_s)
+                ref_sp = sp_s[n_sp // 2] if (n_sp % 2 == 1) else ((sp_s[n_sp // 2 - 1] + sp_s[n_sp // 2]) / 2.0)
 
         if ref_sp > 0 and med_px > 0:
             max_basis_val = (med_px - ref_sp) / ref_sp * 10000.0
