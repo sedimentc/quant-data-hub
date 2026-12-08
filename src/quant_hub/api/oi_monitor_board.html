@@ -213,6 +213,7 @@
 
     /* Responsive + Sortable Table (modern-web-guidance) */
     .table-wrapper {
+      --idx-col-w: 36px;
       overflow: auto;
       max-inline-size: 100%;
       max-block-size: min(680px, 74vh);
@@ -245,11 +246,30 @@
     thead th:not([aria-sort]) > button .sort-ico::after { content: "⇅"; }
 
     thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 12; border-right: 1px solid var(--border); }
+    thead th.col-idx, tbody td.col-idx {
+      width: var(--idx-col-w, 36px); min-width: var(--idx-col-w, 36px); max-width: var(--idx-col-w, 36px);
+      box-sizing: border-box; text-align: center; padding-inline: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums;
+      font-size: 11px; color: var(--muted);
+    }
+    thead th.col-idx {
+      position: sticky; inset-inline-start: 0; z-index: 13;
+      background: #162033; border-right: 1px solid #1e293b;
+    }
+    thead th.col-idx + th {
+      position: sticky; inset-inline-start: var(--idx-col-w, 36px); z-index: 12;
+      border-right: 1px solid var(--border);
+    }
+    tbody td.col-idx {
+      position: sticky; inset-inline-start: 0; z-index: 5;
+      background: var(--card); border-right: 1px solid #1e293b;
+    }
     tbody th {
       position: sticky; inset-inline-start: 0; z-index: 5; background: var(--card);
       text-align: left; font-weight: 700; border-right: 1px solid #1e293b;
       padding: 6px 6px; border-bottom: 1px solid #1e293b; white-space: nowrap;
     }
+    tbody td.col-idx + th { inset-inline-start: var(--idx-col-w, 36px); }
     tbody td { padding: 6px 6px; border-bottom: 1px solid #1e293b; white-space: nowrap; vertical-align: middle; }
     #oi-main-table tbody th { white-space: normal; min-width: 122px; max-width: 165px; }
     #oi-main-table td.ov-wrap { white-space: normal; }
@@ -264,8 +284,8 @@
     thead th.num, td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     tbody tr { cursor: pointer; }
     tbody tr:hover th, tbody tr:hover td { background: #172338; }
-    tbody tr.sev-crit th { border-left: 3px solid var(--down); }
-    tbody tr.sev-warn th { border-left: 3px solid var(--warn); }
+    tbody tr.sev-crit > :first-child { border-left: 3px solid var(--down); }
+    tbody tr.sev-warn > :first-child { border-left: 3px solid var(--warn); }
 
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .c-up { color: #34d399; }
@@ -538,7 +558,11 @@
       table, thead, tbody, tr, th, td { display: block; }
       thead { display: none; }
       tbody tr { margin: 8px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-      tbody th, #oi-main-table tbody th {
+      tbody td.col-idx {
+        position: static; width: auto; min-width: 0; max-width: none;
+        background: #162033; border-right: none; border-bottom: none; padding-bottom: 0;
+      }
+      tbody th, tbody td.col-idx + th, #oi-main-table tbody th {
         position: sticky; inset-block-start: 0; inset-inline-start: auto; z-index: 2;
         background: #162033; border-right: none;
         min-width: 0; max-width: none; width: 100%;
@@ -557,7 +581,7 @@
     }
     @media (max-width: 640px) {
       body { padding: 10px 10px 28px; }
-      .table-wrapper { max-block-size: none; }
+      .table-wrapper { --idx-col-w: 32px; max-block-size: none; }
     }
   </style>
 </head>
@@ -686,6 +710,7 @@
           <caption id="ov-table-caption" class="sr-only">全市场合约总持仓量、流通量占比及各交易所分布异常监控表</caption>
           <thead>
             <tr>
+              <th scope="col" class="col-idx">#</th>
               <th scope="col" data-type="text" data-key="sym">
                 <button type="button" commandfor="oi-main-table" command="--sort" aria-description="Sortable">币种 / 信号 <span class="sort-ico" aria-hidden="true"></span></button>
               </th>
@@ -715,7 +740,7 @@
             </tr>
           </thead>
           <tbody id="ov-tbody">
-            <tr><td colspan="10" class="c-muted" style="padding:22px;text-align:center;">正在聚合 Binance / Bitget / KuCoin / OKX / Bybit / Gate / MEXC 实时持仓与流通量...</td></tr>
+            <tr><td colspan="11" class="c-muted" style="padding:22px;text-align:center;">正在聚合 Binance / Bitget / KuCoin / OKX / Bybit / Gate / MEXC 实时持仓与流通量...</td></tr>
           </tbody>
         </table>
       </div>
@@ -814,6 +839,7 @@
           <table>
             <thead>
               <tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col">交易所</th>
                 <th scope="col">合约代码</th>
                 <th scope="col" class="num">合约价</th>
@@ -841,17 +867,19 @@
         <div tabindex="0" role="region" aria-labelledby="dt-spot-h" class="table-wrapper" style="max-block-size:380px;">
           <table class="compact-quote-table" id="dt-spot-table">
             <colgroup>
-              <col style="width:14.5%;">
-              <col style="width:12%;">
+              <col style="width:4.2%;">
+              <col style="width:13.8%;">
               <col style="width:11.5%;">
-              <col style="width:15.5%;">
-              <col style="width:12.5%;">
-              <col style="width:10.5%;">
-              <col style="width:13.5%;">
+              <col style="width:11%;">
+              <col style="width:15%;">
+              <col style="width:12%;">
               <col style="width:10%;">
+              <col style="width:13%;">
+              <col style="width:9.5%;">
             </colgroup>
             <thead>
               <tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col">交易所</th>
                 <th scope="col">现货代码</th>
                 <th scope="col" class="num">现货最新价</th>
@@ -877,17 +905,19 @@
         <div tabindex="0" role="region" aria-labelledby="dt-onchain-h" class="table-wrapper" style="max-block-size:380px;">
           <table class="compact-quote-table" id="dt-onchain-table">
             <colgroup>
-              <col style="width:15%;">
-              <col style="width:18%;">
-              <col style="width:11%;">
+              <col style="width:4.2%;">
+              <col style="width:14.3%;">
+              <col style="width:17.5%;">
+              <col style="width:10.5%;">
+              <col style="width:11.5%;">
+              <col style="width:8.5%;">
+              <col style="width:13%;">
               <col style="width:12%;">
-              <col style="width:9%;">
-              <col style="width:13.5%;">
-              <col style="width:12.5%;">
-              <col style="width:9%;">
+              <col style="width:8.5%;">
             </colgroup>
             <thead>
               <tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col">平台 / 协议</th>
                 <th scope="col">所在链 / 交易对</th>
                 <th scope="col" class="num">链上最新价</th>
@@ -954,7 +984,7 @@
         </div>
         <div tabindex="0" role="region" aria-labelledby="dt-dw-h" class="table-wrapper dw-matrix">
           <table>
-            <thead><tr id="dt-dw-head"><th scope="col">交易所</th></tr></thead>
+            <thead><tr id="dt-dw-head"><th scope="col" class="col-idx">#</th><th scope="col">交易所</th></tr></thead>
             <tbody id="dt-dw-body"></tbody>
           </table>
         </div>
@@ -1410,7 +1440,7 @@
 
       const rows = data.rows || [];
       if (!rows.length) {
-        ovTbody.innerHTML = `<tr><td colspan="10" class="c-muted" style="padding:22px;text-align:center;">当前过滤条件下暂无匹配币种，可切换「全市场合约表」或调低「最低 OI」过滤。</td></tr>`;
+        ovTbody.innerHTML = `<tr><td colspan="11" class="c-muted" style="padding:22px;text-align:center;">当前过滤条件下暂无匹配币种，可切换「全市场合约表」或调低「最低 OI」过滤。</td></tr>`;
         return;
       }
 
@@ -1423,8 +1453,10 @@
 
       const desiredOrder = [];
       const seenSyms = new Set();
+      let rowIdx = 0;
 
       for (const r of rows) {
+        const rowSeq = curOff + (++rowIdx);
         seenSyms.add(r.sym);
         let tr = existing.get(r.sym);
         if (!tr) {
@@ -1541,6 +1573,7 @@
           ? `已自动合并跨所代码: ${r.merged_aliases.join(', ')}`
           : '';
         tr.innerHTML = `
+          <td class="col-idx" data-label="序号">${rowSeq}</td>
           <th scope="row" data-value="${esc(r.sym)}">
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;">
               <span style="font-size:13px;color:#f8fafc;" title="${esc(aliasTip || r.name)}">${esc(r.sym)}</span>
@@ -2892,10 +2925,11 @@
 
       const customNotes = status.custom_notes || {};
       $('dt-dw-head').innerHTML =
+        '<th scope="col" class="col-idx">#</th>' +
         '<th scope="col">交易所</th>' +
         columns.map(c => `<th scope="col">${esc(c)}</th>`).join('') +
         '<th scope="col">备注（可人工修改）</th>';
-      $('dt-dw-body').innerHTML = [...venues].map(v => {
+      $('dt-dw-body').innerHTML = [...venues].map((v, idx) => {
         const sysNotes = [];
         if (status.venue_notes?.[v]) sysNotes.push(status.venue_notes[v]);
         const hasVenueRoutes = routes.some(r => r.venue === v);
@@ -2917,7 +2951,7 @@
             <span class="dw-note-status" aria-live="polite"></span>
           </div>
         </td>`;
-        return `<tr><th scope="row">${dot}${esc(labels[v] || v)}</th>${cellsHtml}${noteCell}</tr>`;
+        return `<tr><td class="col-idx" data-label="序号">${idx + 1}</td><th scope="row">${dot}${esc(labels[v] || v)}</th>${cellsHtml}${noteCell}</tr>`;
       }).join('');
       const w = status.watcher || {};
       const wTxt = w.tracked_routes ? ` · 24×7 每${Math.round((w.interval_sec || 180) / 60)}分钟全市场巡检（追踪 ${Number(w.tracked_routes).toLocaleString()} 条通道）` : '';
@@ -3084,7 +3118,7 @@
         ? '已自动剔除标的/面值不一致的同名合约（不计入总持仓与均价）：' +
           excludedPerps.map((x) => `${x.name} ${x.code} ($${fmtPx(x.last)} vs 共识 $${fmtPx(x.consensus_price)})`).join('；')
         : '';
-      $('dt-perp-body').innerHTML = pRows.length ? pRows.map((v) => {
+      $('dt-perp-body').innerHTML = pRows.length ? pRows.map((v, idx) => {
         const spCls = v.vs_spot_bps === null || v.vs_spot_bps === undefined ? 'c-muted' : (Math.abs(v.vs_spot_bps) >= 500 ? 'c-down' : (v.vs_spot_bps > 0 ? 'c-warn' : 'c-up'));
         const hasF = v.funding_pct !== null && v.funding_pct !== undefined && isFinite(Number(v.funding_pct));
         const fNum = hasF ? Number(v.funding_pct) : 0;
@@ -3131,6 +3165,7 @@
         const oiShareCell = (isOiStale || isOiMissing) ? '—' : (v.oi_usd > 0 ? Number(v.oi_share_pct || 0).toFixed(1) + '%' : '0.0%');
         return `
           <tr style="${isBadQual ? 'opacity:0.65;' : ''}">
+            <td class="col-idx" data-label="序号">${idx + 1}</td>
             <th scope="row" title="${esc(timeTitle)}"><span style="color:${VENUE_COLORS[v.venue] || '#f1f5f9'}">●</span> ${esc(v.name)}${trigBadge}${qBadge}${oiBadge}<small class="oi-method">${v.has_hist_oi_api ? '官方历史可回溯' : '实时录盘积累'} · ${esc(srcTimeStr)}</small></th>
             <td data-label="合约代码" class="mono c-muted">${esc(v.code)}</td>
             <td data-label="合约最新价" class="num"><b>$${fmtPx(v.last)}</b></td>
@@ -3158,13 +3193,13 @@
             <td data-label="24h成交额" class="num c-muted">${fmtU(v.vol_24h_usd)}</td>
           </tr>
         `;
-      }).join('') : `<tr><td colspan="10" class="c-muted" style="padding:16px;text-align:center;">暂无合约报价</td></tr>`;
+      }).join('') : `<tr><td colspan="11" class="c-muted" style="padding:16px;text-align:center;">暂无合约报价</td></tr>`;
 
       if (d.sym === 'EVAA') {
         const missing = unavailableFeeds.filter(name => !pRows.some(v => v.name === name));
-        for (const name of missing) {
-          $('dt-perp-body').insertAdjacentHTML('beforeend', `<tr><th scope="row">${esc(name)}</th><td colspan="9" data-label="持仓量">无数据，本次合计未计入</td></tr>`);
-        }
+        missing.forEach((name, mIdx) => {
+          $('dt-perp-body').insertAdjacentHTML('beforeend', `<tr><td class="col-idx" data-label="序号">${pRows.length + mIdx + 1}</td><th scope="row">${esc(name)}</th><td colspan="9" data-label="持仓量">无数据，本次合计未计入</td></tr>`);
+        });
       }
 
       // Per-Exchange Spot Real-Time Table (matching Perpetual Table format, directly below it)
@@ -3186,7 +3221,7 @@
         <span class="pt-item"><span class="pt-k">现货覆盖</span><span class="pt-v">${d.is_stock_rwa ? '无真实可充提加密现货（股票/Pre-IPO）' : (sRows.length ? sRows.length + ' 家（均未计入有效溢价）' : '暂无主流 CEX 现货对')}</span></span>
         ${cexWallets.length ? `<span class="pt-item"><span class="pt-k">已识别链上所钱包</span><span class="pt-v warn">${cexWalletSummary}</span></span>` : ''}
       `;
-      $('dt-spot-body').innerHTML = sRows.length ? sRows.map((s) => {
+      $('dt-spot-body').innerHTML = sRows.length ? sRows.map((s, idx) => {
         const isDwClosed = s.dw_transferable === false;
         const excluded = s.price_mismatch || s.synthetic_closed_spot || (s.quote_quality && s.quote_quality !== 'ok') || isDwClosed;
         const trigSpotBadge = !isDwClosed && s.is_basis_trigger && hasDtBasis && Math.abs(dtBasisNum) >= 200
@@ -3208,6 +3243,7 @@
         const wChain = (s.wallet_holding_chains || []).join('/');
         return `
           <tr style="${excluded ? 'opacity:0.74;' : ''}">
+            <td class="col-idx" data-label="序号">${idx + 1}</td>
             <th scope="row">
               <span style="color:${VENUE_COLORS[s.venue] || '#34d399'}">●</span> ${esc(s.name)}${trigSpotBadge}
               ${badge ? `<small class="oi-method">${badge}</small>` : ''}
@@ -3228,7 +3264,7 @@
             <td data-label="成交额占比" class="num c-accent">${volShare === null ? '—' : volShare.toFixed(1) + '%'}</td>
           </tr>
         `;
-      }).join('') : `<tr><td colspan="8" class="c-muted" style="padding:14px;text-align:center;">${d.is_stock_rwa ? '股票/Pre-IPO 标的，无主流可充提加密现货对' : '暂无主流 CEX 现货对'}</td></tr>`;
+      }).join('') : `<tr><td colspan="9" class="c-muted" style="padding:14px;text-align:center;">${d.is_stock_rwa ? '股票/Pre-IPO 标的，无主流可充提加密现货对' : '暂无主流 CEX 现货对'}</td></tr>`;
 
       // On-Chain / DEX & Binance Alpha Real-Time Table (directly below CEX Spot table)
       const ocRows = d.venues_onchain || [];
@@ -3273,7 +3309,7 @@
         stonfi: '#38bdf8', dedust: '#818cf8', raydium: '#a78bfa', orca: '#2dd4bf',
         meteora: '#fb923c', aerodrome: '#3b82f6', curve: '#facc15', web3_agg: '#94a3b8',
       };
-      $('dt-onchain-body').innerHTML = ocRows.length ? ocRows.map((o) => {
+      $('dt-onchain-body').innerHTML = ocRows.length ? ocRows.map((o, idx) => {
         const bps = o.vs_perp_bps;
         const bCls = bps === null || bps === undefined ? 'c-muted' : (Math.abs(bps) >= 500 ? 'c-down' : (bps > 0 ? 'c-warn' : 'c-up'));
         const chgCls = o.chg_24h_pct === null || o.chg_24h_pct === undefined ? 'c-muted' : (o.chg_24h_pct >= 0 ? 'c-up' : 'c-down');
@@ -3306,6 +3342,7 @@
         }
         return `
           <tr>
+            <td class="col-idx" data-label="序号">${idx + 1}</td>
             <th scope="row">
               <span style="color:${dotColor}">●</span> ${esc(o.platform)}${o.is_alpha ? ' <span class="badge warn">Alpha</span>' : ''}${o.is_realtime === false ? ' <span class="badge" title="来自链上聚合缓存参考价">参考</span>' : ''}${linkHtml}
               ${holderSub ? `<small class="oi-method">${holderSub}</small>` : ''}
@@ -3332,7 +3369,7 @@
             <td data-label="成交额占比" class="num c-accent">${vShare === null ? '—' : vShare.toFixed(1) + '%'}</td>
           </tr>
         `;
-      }).join('') : `<tr><td colspan="8" class="c-muted" style="padding:14px;text-align:center;">暂未发现该币种在 Binance Alpha 或主流链上 DEX 的活跃交易池</td></tr>`;
+      }).join('') : `<tr><td colspan="9" class="c-muted" style="padding:14px;text-align:center;">暂未发现该币种在 Binance Alpha 或主流链上 DEX 的活跃交易池</td></tr>`;
 
       renderDwMatrix(dwSt, d);
 
@@ -3517,7 +3554,7 @@
           if (!overview && err.status === 404) {
             $('live-status').textContent = `未找到 ${state.activeCoin} 活跃合约`;
             $('dt-title').textContent = `${state.activeCoin} · 未找到该币种的活跃永续合约`;
-            $('dt-perp-body').innerHTML = `<tr><td colspan="10" class="c-warn" style="padding:18px;text-align:center;">未在已覆盖交易所找到 <b>${esc(state.activeCoin)}</b> 的活跃永续合约（HTTP 404），请点击左上角返回全市场总览。</td></tr>`;
+            $('dt-perp-body').innerHTML = `<tr><td colspan="11" class="c-warn" style="padding:18px;text-align:center;">未在已覆盖交易所找到 <b>${esc(state.activeCoin)}</b> 的活跃永续合约（HTTP 404），请点击左上角返回全市场总览。</td></tr>`;
           } else {
             $('live-status').textContent = `连接重试中 (${err.message})`;
           }
@@ -3582,11 +3619,11 @@
         $('dt-title').textContent = `${clean} · 正在加载各交易所实时持仓与深度...`;
         $('dt-badges').innerHTML = '';
         $('dt-kpis').innerHTML = '';
-        $('dt-perp-body').innerHTML = `<tr><td colspan="10" class="c-muted" style="padding:16px;text-align:center;">正在拉取 ${esc(clean)} 各交易所实时持仓...</td></tr>`;
+        $('dt-perp-body').innerHTML = `<tr><td colspan="11" class="c-muted" style="padding:16px;text-align:center;">正在拉取 ${esc(clean)} 各交易所实时持仓...</td></tr>`;
         $('dt-spot-totals').innerHTML = '';
-        $('dt-spot-body').innerHTML = `<tr><td colspan="8" class="c-muted" style="padding:14px;text-align:center;">正在拉取 ${esc(clean)} 现货报价...</td></tr>`;
+        $('dt-spot-body').innerHTML = `<tr><td colspan="9" class="c-muted" style="padding:14px;text-align:center;">正在拉取 ${esc(clean)} 现货报价...</td></tr>`;
         $('dt-onchain-totals').innerHTML = '';
-        $('dt-onchain-body').innerHTML = `<tr><td colspan="8" class="c-muted" style="padding:14px;text-align:center;">正在拉取 ${esc(clean)} 链上数据...</td></tr>`;
+        $('dt-onchain-body').innerHTML = `<tr><td colspan="9" class="c-muted" style="padding:14px;text-align:center;">正在拉取 ${esc(clean)} 链上数据...</td></tr>`;
         $('dt-dw-body').innerHTML = '';
         $('dt-supply-compare').innerHTML = '';
         $('dt-chain-list').innerHTML = '';

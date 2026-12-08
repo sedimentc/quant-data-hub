@@ -385,7 +385,7 @@ def run_playwright_assertions(base_url: str) -> None:
 
         # Expand BTC row -> verify L2 penetration strip & OI jump link
         page.click("tr[data-row-sym='BTC']")
-        page.wait_for_selector(".l2-strip", timeout=5000)
+        page.wait_for_selector(".l2-strip .l2-card", timeout=5000)
         l2_txt = page.locator(".l2-strip").inner_text()
         assert "100%满额" in l2_txt and "妖币 OI" in l2_txt, l2_txt
 

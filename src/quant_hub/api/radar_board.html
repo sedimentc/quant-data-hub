@@ -533,11 +533,35 @@
     .flash-down { animation: flashDown 0.65s ease-out; }
 
     @container (width < 600px) {
-      table, thead, tbody, tr, th, td { display: block; }
-      thead { display: none; }
-      tbody tr { margin-block-end: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-      tbody th { position: sticky; inset-block-start: 0; inset-inline-start: auto; z-index: 2; background: #172033; border-right: none; }
-      tbody td, tbody td.num {
+      .table-wrapper > table,
+      .table-wrapper > table > thead,
+      .table-wrapper > table > tbody,
+      .table-wrapper > table > tbody > tr,
+      .table-wrapper > table > tbody > tr > th,
+      .table-wrapper > table > tbody > tr > td { display: block; }
+      .table-wrapper > table > thead { display: none; }
+      .table-wrapper > table > tbody > tr { margin-block-end: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+      .table-wrapper > table > tbody > tr > td.col-idx {
+        position: static;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        background: #172033;
+        border-right: none;
+        border-bottom: none;
+        padding-bottom: 2px;
+      }
+      .table-wrapper > table > tbody > tr > th,
+      .table-wrapper > table > tbody > tr > td.col-idx + th {
+        position: sticky;
+        inset-block-start: 0;
+        inset-inline-start: auto;
+        z-index: 2;
+        background: #172033;
+        border-right: none;
+      }
+      .table-wrapper > table > tbody > tr > td,
+      .table-wrapper > table > tbody > tr > td.num {
         text-align: right;
         display: flex;
         flex-wrap: wrap;
@@ -547,7 +571,7 @@
         white-space: normal;
         word-break: break-word;
       }
-      tbody td::before { content: attr(data-label); color: var(--muted); font-family: sans-serif; text-align: left; }
+      .table-wrapper > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-family: sans-serif; text-align: left; }
       tbody tr.detail-expand-tr > td.detail-cell { display: block; text-align: left; }
       tbody tr.detail-expand-tr > td.detail-cell::before { content: none; display: none; }
       .detail-drawer-viewport { position: static; inline-size: 100%; max-inline-size: 100%; padding: 10px; }

@@ -778,9 +778,37 @@ def index_dashboard() -> HTMLResponse:
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
-  table.task-table tbody th[scope="row"] {
+  table.task-table thead th.col-idx,
+  table.task-table tbody td.col-idx {
+    width: 38px;
+    min-width: 38px;
+    max-width: 38px;
+    box-sizing: border-box;
+    text-align: center;
+    padding-inline: 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  table.task-table thead th.col-idx {
     position: sticky;
     inset-inline-start: 0;
+    z-index: 3;
+    background: #0c1322;
+    border-right: 1px solid #1b2538;
+  }
+  table.task-table tbody td.col-idx {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background: var(--surface);
+    border-right: 1px solid #1b2538;
+    vertical-align: middle;
+  }
+  table.task-table tbody th[scope="row"] {
+    position: sticky;
+    inset-inline-start: 38px;
     z-index: 1;
     background: var(--surface);
     text-align: left;
@@ -820,6 +848,17 @@ def index_dashboard() -> HTMLResponse:
       background: var(--surface);
     }
     table.task-table tbody tr:last-child { margin-block-end: 0; }
+    table.task-table tbody td.col-idx {
+      position: static;
+      width: auto;
+      min-width: 0;
+      max-width: none;
+      background: var(--surface-2);
+      border-right: none;
+      border-bottom: none;
+      padding: 6px 10px 0;
+      text-align: left;
+    }
     table.task-table tbody th[scope="row"] {
       position: sticky;
       inset-block-start: 0;
@@ -828,7 +867,7 @@ def index_dashboard() -> HTMLResponse:
       background: var(--surface-2);
       border-bottom: 1px solid var(--border);
       min-width: 0;
-      padding: 8px 10px;
+      padding: 4px 10px 8px;
     }
     table.task-table tbody td {
       padding: 6px 10px;
@@ -848,11 +887,12 @@ def index_dashboard() -> HTMLResponse:
       font-size: 11.5px;
       color: var(--text-muted);
     }
-    table.task-table tbody td:nth-child(2)::before { content: var(--label-2) ": "; }
-    table.task-table tbody td:nth-child(3)::before { content: var(--label-3) ": "; }
-    table.task-table tbody td:nth-child(4)::before { content: var(--label-4) ": "; }
-    table.task-table tbody td:nth-child(5)::before { content: var(--label-5) ": "; }
-    table.task-table tbody td:nth-child(6)::before { content: var(--label-6) ": "; }
+    table.task-table tbody td:nth-child(1)::before { content: "序号: "; }
+    table.task-table tbody td:nth-child(3)::before { content: var(--label-2) ": "; }
+    table.task-table tbody td:nth-child(4)::before { content: var(--label-3) ": "; }
+    table.task-table tbody td:nth-child(5)::before { content: var(--label-4) ": "; }
+    table.task-table tbody td:nth-child(6)::before { content: var(--label-5) ": "; }
+    table.task-table tbody td:nth-child(7)::before { content: var(--label-6) ": "; }
   }
 
   /* Data-type & Venue Badges */
@@ -1117,6 +1157,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币永续合约日K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖说明';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">存储分区与日更说明</th>
                 <th scope="col" style="width:96px;">状态</th>
@@ -1136,6 +1177,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币现货日K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖说明';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">存储分区与日更说明</th>
                 <th scope="col" style="width:96px;">状态</th>
@@ -1169,6 +1211,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币永续合约分K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖说明';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">存储分区与覆盖说明</th>
                 <th scope="col" style="width:96px;">状态</th>
@@ -1188,6 +1231,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币现货分K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖说明';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">存储分区与覆盖说明</th>
                 <th scope="col" style="width:96px;">状态</th>
@@ -1221,6 +1265,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币永续合约逐笔明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'时间窗 / 获取渠道';--label-3:'状态';--label-4:'成交笔数 / 进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">49h 覆盖时间窗（UTC）或官方/付费获取渠道</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1240,6 +1285,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币现货逐笔明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'时间窗 / 获取渠道';--label-3:'状态';--label-4:'成交笔数 / 进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">49h 覆盖时间窗（UTC）或官方/付费获取渠道</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1259,6 +1305,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币扩展逐笔库" class="table-wrapper">
             <table class="task-table" style="--label-2:'范围说明';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">逐笔专库名称</th>
                 <th scope="col">覆盖品种、市场与暂停策略说明</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1292,6 +1339,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币永续合约深度明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'深度档位 / 购买渠道';--label-3:'状态';--label-4:'录入情况';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">已落盘档位说明，或已调研付费购买渠道（含官方直达链接与月费）</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1311,6 +1359,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币现货深度明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'深度档位 / 购买渠道';--label-3:'状态';--label-4:'录入情况';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:210px;">交易所 / 链上平台</th>
                 <th scope="col">已落盘档位说明，或已调研付费购买渠道（含官方直达链接与月费）</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1340,6 +1389,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="加密货币衍生品因子明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">衍生品数据项</th>
                 <th scope="col">时间范围、颗粒度与存储分区</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1379,6 +1429,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="全球股票日K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">市场板块</th>
                 <th scope="col">覆盖标的、退市包含与日更说明</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1407,6 +1458,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="全球股票分K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">市场板块</th>
                 <th scope="col">标的范围与拉取通道说明</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1435,6 +1487,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="全球股票财报PIT明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">基本面数据集</th>
                 <th scope="col">覆盖主体、公告日校验与存储路径</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1474,6 +1527,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="国内期货日K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">期货板块</th>
                 <th scope="col">覆盖交易所、合约数量与存储路径</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1502,6 +1556,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="国内期货分K明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">期货板块</th>
                 <th scope="col">覆盖品种、持仓量 OI 与存储路径</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1530,6 +1585,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="国内期货500ms Tick明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'风控与覆盖范围';--label-3:'状态';--label-4:'进度 / 当前合约';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">Tick 队列模块</th>
                 <th scope="col">覆盖范围、防封策略与客户端桥接说明</th>
                 <th scope="col" style="width:108px;">状态</th>
@@ -1558,6 +1614,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="国内期权与盘中实录明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'覆盖范围';--label-3:'状态';--label-4:'进度 / 心跳';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">期权 / 实录模块</th>
                 <th scope="col">标的范围与录制频率说明</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1597,6 +1654,7 @@ def index_dashboard() -> HTMLResponse:
           <div tabindex="0" role="region" aria-label="系统运维与灾备明细" class="table-wrapper">
             <table class="task-table" style="--label-2:'执行说明';--label-3:'状态';--label-4:'状态 / 更新时间';--label-5:'文件数';--label-6:'磁盘占用';">
               <thead><tr>
+                <th scope="col" class="col-idx">#</th>
                 <th scope="col" style="width:230px;">系统服务</th>
                 <th scope="col">调度周期与同步范围</th>
                 <th scope="col" style="width:102px;">状态</th>
@@ -1870,6 +1928,7 @@ function renderDetailRow(item) {
   const countSpan = item.countText ? `<span class="prog-cnt">${esc(item.countText)}</span>` : '';
 
   return `<tr data-state="${esc(state)}"${hideRow ? ' hidden' : ''}>
+    <td class="col-idx">—</td>
     <th scope="row">
       <div class="row-head-top">${kindBadge}<span class="title-cn">${esc(item.name)}</span></div>
       ${item.code ? `<div class="code-tag">${esc(item.code)}</div>` : ''}
@@ -1888,6 +1947,18 @@ function renderDetailRow(item) {
   </tr>`;
 }
 
+function renumberTaskTables() {
+  document.querySelectorAll('table.task-table tbody').forEach(tb => {
+    let seq = 0;
+    Array.from(tb.rows).forEach(tr => {
+      if (tr.hidden) return;
+      seq += 1;
+      const cell = tr.querySelector('td.col-idx');
+      if (cell) cell.textContent = String(seq);
+    });
+  });
+}
+
 function applyFilters() {
   document.querySelectorAll('.filter-btn').forEach(btn => {
     btn.setAttribute('aria-pressed', btn.dataset.market === activeMarket ? 'true' : 'false');
@@ -1902,6 +1973,7 @@ function applyFilters() {
   document.querySelectorAll('table.task-table tbody tr[data-state]').forEach(tr => {
     tr.hidden = onlyPending && tr.dataset.state === 'done';
   });
+  renumberTaskTables();
 }
 
 document.querySelectorAll('.filter-btn').forEach(btn => {
