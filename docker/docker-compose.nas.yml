@@ -1,0 +1,267 @@
+# 部署到绿联 DXP4800 Plus (8GB RAM) 的常驻与第一梯队回补编排文件
+# 0. quant-proxy: 常驻 Mihomo (Clash Meta) 容器内网代理 (锁定日本/台湾/香港合规专线，严禁美英加节点)
+# 1. quant-api: 常驻 /v1 统一投研数据网关 (端口 8088)
+# 2. quant-tier1-deriv: 币安全量 975 合约历年资金费率 + 5m 持仓量多空比 -> GM7 4TB NVMe
+# 3. quant-tier1-equities: SEC 全美股三表整包 + A/港/美全市场(含退市)22年日线 + A股三表分红 -> GM7 4TB NVMe
+# 4. quant-tier1-crash-l2: 10.11 暴跌 36h Bybit 200档 L2 + OKX 400档 L2 -> 西数 8TB 红盘
+# 5. daily-scheduler: 每日定时增量同步 + SSD->HDD 跨盘灾备
+
+services:
+  quant-proxy:
+    image: quant-data-hub:latest
+    container_name: quant-proxy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7890:7890"
+    volumes:
+      - /volume2/docker/quant-data-hub/proxy:/proxy
+    command: ["/proxy/mihomo", "-d", "/proxy"]
+    mem_limit: 256m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  quant-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: quant-data-hub:latest
+    container_name: quant-api
+    restart: unless-stopped
+    depends_on:
+      - quant-proxy
+    ports:
+      - "8088:8088"
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["uvicorn", "quant_hub.api.server:app", "--host", "0.0.0.0", "--port", "8088", "--workers", "1"]
+    mem_limit: 1536m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  quant-tier1-deriv:
+    image: quant-data-hub:latest
+    container_name: quant-tier1-deriv
+    restart: on-failure
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.tier1_crypto_deriv_history"]
+    mem_limit: 1024m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "30m"
+        max-file: "5"
+
+  quant-tier1-equities:
+    image: quant-data-hub:latest
+    container_name: quant-tier1-equities
+    restart: on-failure
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.tier1_equities_full_backfill"]
+    mem_limit: 1280m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "30m"
+        max-file: "5"
+
+  quant-tier1-crash-l2:
+    image: quant-data-hub:latest
+    container_name: quant-tier1-crash-l2
+    restart: on-failure
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.tier1_crash_l2_supplement"]
+    mem_limit: 768m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "30m"
+        max-file: "5"
+
+  quant-tier2-klines:
+    image: quant-data-hub:latest
+    container_name: quant-tier2-klines
+    restart: on-failure
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.tier2_multi_exchange_klines"]
+    mem_limit: 2560m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "30m"
+        max-file: "5"
+
+  daily-scheduler:
+    image: quant-data-hub:latest
+    container_name: quant-daily-scheduler
+    restart: unless-stopped
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.jobs.daily_sync", "--daemon"]
+    mem_limit: 2048m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  quant-csi1000:
+    image: quant-data-hub:latest
+    container_name: quant-csi1000
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - PYTHONPATH=/tq_site:/app/src
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+      - /volume2/docker/quant-data-hub/tq_site:/tq_site:ro
+    command: ["python", "-m", "quant_hub.collectors.csi1000_backfill"]
+    mem_limit: 1024m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  quant-phase1-runner:
+    image: quant-data-hub:latest
+    container_name: quant-phase1-runner
+    restart: unless-stopped
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.phase1_and_queue_runner"]
+    mem_limit: 1024m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  quant-futures-backfill:
+    image: quant-data-hub:latest
+    container_name: quant-futures-backfill
+    restart: on-failure
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.commodity_futures_backfill"]
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  quant-crash-btc-48h:
+    image: quant-data-hub:latest
+    container_name: quant-crash-btc-48h
+    restart: on-failure
+    depends_on:
+      - quant-proxy
+    env_file:
+      - ../.env
+    environment:
+      - QUANT_HOT_ROOT=/data/hot
+      - QUANT_COLD_ROOT=/data/cold
+      - CRYPTO_PROXY_URL=http://quant-proxy:7890
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - /volume1/quant_hot:/data/hot
+      - /volume2/quant_cold:/data/cold
+      - /volume2/docker/quant-data-hub/src:/app/src
+    command: ["python", "-m", "quant_hub.collectors.crash_20251011_btc_17venues"]
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"

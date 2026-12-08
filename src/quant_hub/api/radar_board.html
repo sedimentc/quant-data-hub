@@ -1,0 +1,2996 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2310b981'/><text x='16' y='22' text-anchor='middle' font-size='16' fill='white' font-family='sans-serif' font-weight='bold'>RD</text></svg>" />
+  <title>全市场跨所实时行情 · 观察池雷达</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --surface: #182235;
+      --border: #283548;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #0ea5e9;
+      --up: #10b981;
+      --down: #ef4444;
+      --warn: #f59e0b;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 22px 36px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1540px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+    }
+    header.topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--fg); }
+    h3 { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--fg); }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .site-nav { margin-top: 8px; }
+    .nav-list {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      list-style: none; margin: 0; padding: 0;
+    }
+    .nav-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-block-size: 32px; padding-block: 5px; padding-inline: 12px;
+      border-radius: 8px; font-size: 12.5px; font-weight: 700;
+      border: 1px solid #334a6b; background: #162238; color: #e2e8f0;
+      text-decoration: none; white-space: nowrap;
+      transition: background-color 0.14s, border-color 0.14s, color 0.14s, transform 0.12s;
+    }
+    .nav-pill:hover {
+      text-decoration: none; background: #1e3150; border-color: #38bdf8; color: #f8fafc;
+      transform: translateY(-1px);
+    }
+    .nav-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .nav-pill.nav-oi { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.12); color: #fde68a; }
+    .nav-pill.nav-oi:hover { background: rgba(245, 158, 11, 0.22); border-color: #fbbf24; color: #fffbeb; }
+    .nav-pill.nav-home { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.10); color: #bae6fd; }
+    .nav-pill.nav-home:hover { background: rgba(56, 189, 248, 0.20); border-color: #38bdf8; color: #f0f9ff; }
+    .nav-pill.nav-docs { border-color: rgba(167, 139, 250, 0.5); background: rgba(167, 139, 250, 0.12); color: #ddd6fe; }
+    .nav-pill.nav-docs:hover { background: rgba(167, 139, 250, 0.22); border-color: #c4b5fd; color: #f5f3ff; }
+    .nav-pill[aria-current="page"] {
+      background: rgba(16, 185, 129, 0.22); border-color: #34d399; color: #ffffff;
+      box-shadow: inset 0 -2px 0 #34d399, 0 0 0 1px rgba(52, 211, 153, 0.28);
+    }
+    @media (forced-colors: active) {
+      .nav-pill[aria-current="page"] { border: 2px solid Highlight; text-decoration: underline; }
+    }
+    .pill-live {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+      border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      background: rgba(16, 185, 129, 0.14); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.32);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #34d399; }
+    .btn {
+      padding: 5px 11px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+      border: 1px solid var(--border); background: var(--card); color: var(--muted); transition: all 0.15s;
+    }
+    .btn:hover { color: var(--fg); border-color: #475569; }
+    .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-sm { padding: 3px 8px; font-size: 11.5px; border-radius: 5px; }
+    .btn-star {
+      background: transparent; border: none; cursor: pointer; padding: 0 5px 0 0;
+      font-size: 14px; line-height: 1; color: #475569; transition: color 0.15s;
+    }
+    .btn-star:hover { color: #fbbf24; }
+    .btn-star.starred { color: #fbbf24; }
+    .panel-ctrl {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 13px 15px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .row-between { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    .flex-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    input[type="search"], input[type="text"], select {
+      background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font-size: 12.5px; outline: none;
+    }
+    input[type="search"]:focus, input[type="text"]:focus, select:focus { border-color: var(--primary); }
+    .divider-top { border-top: 1px solid var(--border); padding-top: 9px; }
+    .chk-label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 12px; color: #cbd5e1; user-select: none; }
+    .exch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+    .exch-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; }
+
+    /* Global Universe On-Demand Search Box */
+    .uni-search-wrap { position: relative; flex: 1 1 260px; width: min(100%, 340px); min-width: 0; }
+    .uni-input { width: 100%; max-width: 100%; padding-left: 11px; border-color: #334155; }
+    .uni-dropdown {
+      position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 50;
+      background: #0f172a; border: 1px solid #38bdf8; border-radius: 8px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65); max-height: 360px; overflow-y: auto;
+      display: none;
+    }
+    .uni-dropdown.open { display: block; }
+    .uni-item {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 8px 11px; border-bottom: 1px solid #1e293b; font-size: 12px;
+    }
+    .uni-item:last-child { border-bottom: none; }
+    .uni-item:hover { background: #17243a; }
+
+    /* modern-web-guidance: tabs (single-row scrollable tablist + edge fade + aria-selected border underline) */
+    @property --fade-start {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    @property --fade-end {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
+    .board-tabs-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 10px 0;
+    }
+    .board-tablist {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-snap-type: inline proximity;
+      --fade-size: 2.25rem;
+      --fade-dir: right;
+      --fade-start-pos: 0;
+      --fade-end-pos: 100%;
+      scroll-padding-inline: var(--fade-size);
+      mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
+        linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
+      animation: reveal-fade-start linear both, hide-fade-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+      transition: --fade-start 0.2s, --fade-end 0.2s;
+    }
+    .board-tablist::-webkit-scrollbar { display: none; }
+    .board-tablist.more-start { --fade-start: var(--fade-size); }
+    .board-tablist.more-end { --fade-end: var(--fade-size); }
+    @keyframes reveal-fade-start {
+      to { --fade-start: var(--fade-size); }
+    }
+    @keyframes hide-fade-end {
+      from { --fade-end: var(--fade-size); }
+    }
+    .board-tab {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 14px 11px;
+      margin: 0;
+      border: none;
+      border-radius: 7px 7px 0 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: color 0.15s, background-color 0.15s;
+    }
+    .board-tab:hover {
+      color: var(--fg);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .board-tab:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    .board-tab[aria-selected="true"] {
+      color: var(--fg);
+      background: rgba(14, 165, 233, 0.14);
+    }
+    .board-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+    .tab-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 24px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .board-tab[aria-selected="true"] .tab-badge {
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    @media (forced-colors: active) {
+      .board-tab[aria-selected="true"]::after { border-block-end: 3px solid Highlight; }
+    }
+
+    /* All panels share one grid cell with zero gap & zero styling directly on [role="tabpanel"] for hidden="until-found" */
+    .tab-panels-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+    }
+    .tab-panels-stage > [role="tabpanel"] {
+      grid-area: 1 / 1;
+      min-width: 0;
+      position: relative;
+      z-index: 2;
+    }
+    .tab-panels-stage > [role="tabpanel"][hidden] {
+      pointer-events: none;
+      z-index: 0;
+    }
+    .tab-panel-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    /* Table Search & Pagination Bar */
+    .tbl-search-input {
+      width: min(100%, 290px);
+      min-width: 0;
+    }
+    .pager-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 13px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+    }
+    .pager-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+    }
+    .pager-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+    .pager-btn {
+      min-width: 30px;
+      min-height: 28px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+    }
+    .pager-btn:hover:not(:disabled) {
+      color: var(--fg);
+      border-color: #475569;
+    }
+    .pager-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .pager-btn[aria-current="page"] {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .pager-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .pager-ellipsis {
+      padding: 0 4px;
+      color: var(--muted);
+      user-select: none;
+    }
+    @media (pointer: coarse) {
+      .board-tab { min-height: 44px; }
+      .pager-btn { min-width: 38px; min-height: 38px; }
+    }
+
+    /* modern-web-guidance: responsive-table with sticky column & row headers + container query */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(680px, 72vh);
+      container-type: inline-size;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12.5px;
+    }
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 10;
+    }
+    thead th {
+      background: #172033;
+      color: var(--muted);
+      font-weight: 600;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      text-align: left;
+    }
+    thead th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    tbody th, tbody td {
+      padding: 8.5px 10px;
+      border-bottom: 1px solid #1e293b;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 5;
+      background: var(--card);
+      text-align: left;
+      font-weight: 700;
+      border-right: 1px solid #1e293b;
+    }
+    thead th:first-child {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 12;
+      border-right: 1px solid var(--border);
+    }
+    tbody tr:hover th, tbody tr:hover td { background: #172235; }
+    tbody tr.expanded-row th, tbody tr.expanded-row td { background: #162338; }
+    tbody tr.focused-watch-row th { border-left: 3px solid var(--accent); background: #16253b; }
+    tbody tr.focused-watch-row td { background: #16253b; }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .c-up { color: #34d399; }
+    .c-down { color: #f87171; }
+    .c-warn { color: #fbbf24; }
+    .c-muted { color: var(--muted); }
+    .c-accent { color: var(--accent); }
+    .best-buy { color: #34d399; font-weight: 700; text-decoration: underline; text-decoration-color: #10b981; text-underline-offset: 3px; }
+    .best-sell { color: #fbbf24; font-weight: 700; text-decoration: underline; text-decoration-color: #f59e0b; text-underline-offset: 3px; }
+    .tag-chip {
+      display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px;
+      background: var(--bg); border: 1px solid var(--border);
+    }
+    .tag-1000 { font-size: 10px; padding: 1px 5px; border-radius: 4px; margin-left: 4px; color: var(--accent); background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); font-weight: 600; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 8px; }
+    .detail-card { background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px; font-size: 12px; }
+    .detail-card.buy-bdr { border-color: #10b981; }
+    .detail-card.sell-bdr { border-color: #f59e0b; }
+
+    /* Watchlist 52W Meter */
+    .meter-track { width: 92px; height: 6px; background: #0f172a; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; }
+    .meter-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); border-radius: 999px; }
+
+    @keyframes flashUp { 0% { background-color: rgba(16, 185, 129, 0.28); } 100% { background-color: transparent; } }
+    @keyframes flashDown { 0% { background-color: rgba(239, 68, 68, 0.28); } 100% { background-color: transparent; } }
+    .flash-up { animation: flashUp 0.65s ease-out; }
+    .flash-down { animation: flashDown 0.65s ease-out; }
+
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tbody tr { margin-block-end: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+      tbody th { position: sticky; inset-block-start: 0; inset-inline-start: auto; z-index: 2; background: #172033; border-right: none; }
+      tbody td, tbody td.num {
+        text-align: right;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 4px 8px;
+        white-space: normal;
+        word-break: break-word;
+      }
+      tbody td::before { content: attr(data-label); color: var(--muted); font-family: sans-serif; text-align: left; }
+    }
+    /* modern-web-guidance: dialog & light-dismiss-a-dialog */
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(2px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    dialog.op-dialog {
+      background: #0f172a;
+      color: var(--fg);
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 18px 20px;
+      width: min(440px, 94vw);
+      max-width: 94vw;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    .op-dialog .dlg-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px;
+    }
+    .op-dialog .dlg-head h1 { margin: 0; font-size: 15px; font-weight: 700; }
+    .op-dialog .dlg-field { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 8px; }
+    .op-dialog .dlg-field label { font-size: 12px; color: #cbd5e1; }
+    .op-dialog .dlg-field input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .btn-danger { border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+    .btn-danger:hover { border-color: #ef4444; color: #fee2e2; }
+
+    /* Mode C Operational Toolbar + Minimalist VIP Fee Dialog */
+    .arb-toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    .arb-grp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .arb-lbl { font-size: 11.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .notional-inp {
+      width: 96px; padding: 5px 8px; border-radius: 6px; border: 1px solid #334155;
+      background: #090f1d; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px; text-align: right;
+    }
+    .notional-inp:focus-visible, .vip-inp:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .exec-radio-group {
+      display: inline-flex; align-items: center; gap: 2px; border: 1px solid #334155;
+      border-radius: 7px; padding: 2px; margin: 0; background: #090f1d;
+    }
+    .exec-radio-opt { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+    .exec-radio-opt input[type="radio"] {
+      position: absolute; clip-path: inset(50%); overflow: hidden; width: 1px; height: 1px; margin: -1px; border: 0;
+    }
+    .exec-radio-opt span {
+      display: inline-block; padding: 4px 8px; border-radius: 5px; font-size: 11.5px;
+      color: var(--muted); font-weight: 600; white-space: nowrap; transition: background 0.12s, color 0.12s;
+    }
+    .exec-radio-opt input[type="radio"]:checked + span { background: #0284c7; color: #f8fafc; }
+    .exec-radio-opt input[type="radio"]:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .pill-btn-xs {
+      padding: 4px 7px; border-radius: 5px; border: 1px solid #334155; background: #0f172a;
+      color: #cbd5e1; font-size: 11.5px; cursor: pointer; font-family: inherit;
+    }
+    .pill-btn-xs.active { background: #1e3a5f; border-color: #38bdf8; color: #e0f2fe; font-weight: 600; }
+    .badge-exec {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 4px;
+      font-size: 11px; font-weight: 600; background: rgba(16,185,129,0.14); color: #34d399; border: 1px solid rgba(16,185,129,0.35);
+    }
+    .badge-anom {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 4px;
+      font-size: 11px; font-weight: 600; background: rgba(245,158,11,0.14); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4);
+    }
+    .badge-blk {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 4px;
+      font-size: 11px; font-weight: 600; background: rgba(239,68,68,0.14); color: #f87171; border: 1px solid rgba(239,68,68,0.4);
+    }
+    .badge-l2 {
+      display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px;
+      font-size: 10px; font-weight: 700; background: rgba(56,189,248,0.16); color: #38bdf8; border: 1px solid rgba(56,189,248,0.4);
+    }
+    .oi-jump-link {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 5px;
+      font-size: 11px; font-weight: 600; color: #fb923c; background: rgba(249,115,22,0.12);
+      border: 1px solid rgba(249,115,22,0.38); text-decoration: none; white-space: nowrap;
+    }
+    .oi-jump-link:hover { background: rgba(249,115,22,0.22); color: #fed7aa; }
+    dialog.vip-dialog {
+      width: min(740px, 96vw); max-width: 96vw; max-block-size: 90dvh; overflow: auto;
+      padding: 18px 20px; background: #0f172a; color: var(--fg); border: 1px solid #334155;
+      border-radius: 10px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+    }
+    .vip-table-wrap { overflow-x: auto; max-width: 100%; margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; }
+    .vip-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .vip-table th, .vip-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    .vip-table th { background: #131d31; color: var(--muted); font-weight: 600; font-size: 11.5px; }
+    .vip-table tr:last-child td { border-bottom: none; }
+    .vip-inp {
+      width: 78px; padding: 5px 7px; border-radius: 5px; border: 1px solid #334155;
+      background: #090f1d; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; text-align: right; box-sizing: border-box;
+    }
+    .vip-inp:user-invalid, .vip-inp[aria-invalid="true"] { border-color: #ef4444; background: rgba(239,68,68,0.1); }
+    .vip-chk { width: 17px; height: 17px; accent-color: #38bdf8; cursor: pointer; }
+    .l2-strip {
+      margin-bottom: 12px; padding: 10px 12px; border: 1px solid #24344d; border-radius: 8px;
+      background: #0a1222;
+    }
+    .l2-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 8px;
+    }
+    .l2-card {
+      padding: 8px 10px; border: 1px solid #1e293b; border-radius: 7px; background: #111b2e; font-size: 11.5px;
+    }
+    @media (pointer: coarse) {
+      .notional-inp, .vip-inp { font-size: 16px; min-height: 40px; }
+      .pill-btn-xs { min-height: 36px; padding: 6px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div>
+        <div class="title-row">
+          <h1>全市场跨所实时行情 · 观察池雷达</h1>
+          <span class="pill-live">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="live-status-text">正在连接 12 所真实盘口与本地数据湖...</span>
+          </span>
+        </div>
+        <p class="sub">
+          默认加载核心 25 币 + 观察池；顶部搜索框可按需检索全市场 <b id="uni-count-label">750+</b> 币种，下方支持一键切换三张数据表并独立搜索与翻页
+        </p>
+        <nav class="site-nav" aria-label="系统导航">
+          <ul class="nav-list">
+            <li><a id="nav-oi" class="nav-pill nav-oi" href="/oi-monitor">🔥 妖币 OI 异常监控</a></li>
+            <li><a id="nav-radar" class="nav-pill" href="/radar" aria-current="page">📡 跨所价差雷达</a></li>
+            <li><a id="nav-home" class="nav-pill nav-home" href="/">🗄️ 数据湖总控台</a></li>
+            <li><a id="nav-docs" class="nav-pill nav-docs" href="/docs" target="_blank" rel="noopener">📘 API 文档 ↗</a></li>
+          </ul>
+        </nav>
+      </div>
+
+      <div class="flex-wrap" style="max-width:100%;">
+        <search class="uni-search-wrap">
+          <label for="global-uni-input" class="sr-only">按需搜索全市场币种与稳定币</label>
+          <input id="global-uni-input" class="uni-input" type="search" placeholder="🔍 搜索全市场币种或稳定币 (如 USD1, USDGO, FDUSD, ORDI)..." />
+          <div id="global-uni-dropdown" class="uni-dropdown" role="listbox" aria-label="全市场币种匹配列表"></div>
+        </search>
+        <button id="mode-exec" type="button" class="btn active">口径A：真可吃单差 (Bid1-Ask1)</button>
+        <button id="mode-last" type="button" class="btn">口径B：最新成交差 (Last)</button>
+        <button id="open-feishu-cfg" type="button" class="btn" style="border-color:#f59e0b;color:#fbbf24;">🔔 飞书四档净利提醒 <span id="feishu-status-dot">●</span></button>
+        <button id="btn-op-key" type="button" class="btn" hidden title="跨所雷达只读免密；增删观察池与飞书测试需运营 Key 解锁">🔑 运营解锁</button>
+      </div>
+    </header>
+
+    <main class="wrap" style="margin:0;max-width:none;gap:14px;">
+      <!-- STABLECOIN PEG & SPREAD REAL-TIME MONITOR BAR -->
+      <section aria-label="稳定币锚定与跨所价差实时监控" class="panel-ctrl" style="border-color:#263b59;background:linear-gradient(90deg,rgba(15,23,42,0.95),rgba(17,28,48,0.92));">
+        <div class="row-between" style="gap:10px;flex-wrap:wrap;">
+          <div class="flex-wrap" style="gap:8px;">
+            <strong style="font-size:12.5px;color:#38bdf8;">🛡️ 稳定币锚定 &amp; 跨所价差雷达</strong>
+            <span id="stable-alert-badge" class="tag-chip c-up">全池监控中</span>
+            <span class="c-muted" style="font-size:11.5px;">点击任意稳定币直接载入跨所对比：</span>
+          </div>
+          <div id="stable-monitor-pills" class="flex-wrap" style="gap:6px;">
+            <span class="c-muted" style="font-size:12px;">正在拉取 USD1 / USDGO / USDC / FDUSD 实时盘口...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TOP-LEVEL TABLE SWITCHER TABS -->
+      <div class="board-tabs-bar">
+        <div id="board-tablist" class="board-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="行情数据表切换">
+          <button type="button" role="tab" id="tab-t1" class="board-tab" aria-selected="true" tabindex="0" focusgroupstart data-tab="t1">
+            <span>📊 表一 · 跨所实时价差</span>
+            <span id="tab-count-t1" class="tab-badge mono">—</span>
+          </button>
+          <button type="button" role="tab" id="tab-t2" class="board-tab" aria-selected="false" tabindex="-1" data-tab="t2">
+            <span>🏦 表二 · 分所成交 / OI 明细</span>
+            <span id="tab-count-t2" class="tab-badge mono">—</span>
+          </button>
+          <button type="button" role="tab" id="tab-t3" class="board-tab" aria-selected="false" tabindex="-1" data-tab="t3">
+            <span>⭐ 表三 · 自定义观察池</span>
+            <span id="tab-count-t3" class="tab-badge mono">—</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB PANELS STAGE (only active table visible; hidden="until-found" keeps find-in-page working) -->
+      <div class="tab-panels-stage">
+        <!-- PANEL 1: Cross-Exchange Price & Spread -->
+        <section id="panel-t1" role="tabpanel" aria-labelledby="tab-t1" data-panel="t1">
+          <div class="tab-panel-inner">
+            <div class="panel-ctrl">
+              <div class="row-between">
+                <div class="flex-wrap">
+                  <h2 id="sec1-heading">表一 · 跨所套利与妖币异动雷达（7 大主力所 · 10万U实盘口径）</h2>
+                  <button data-cat="perp" type="button" class="btn active cat-btn">跨所永续 (价差+费率)</button>
+                  <button data-cat="spot" type="button" class="btn cat-btn">现货跨所 (充提直连)</button>
+                  <button data-cat="basis" type="button" class="btn cat-btn">同所期现基差 (正套/反套)</button>
+                </div>
+                <search class="flex-wrap">
+                  <label for="t1-search" class="sr-only">搜索表一币种或路径交易所</label>
+                  <input id="t1-search" class="tbl-search-input" type="search" placeholder="🔍 搜索币种 / 路径交易所 (如 BTC, OKX)..." />
+                  <label class="c-muted" style="font-size:12px;">
+                    价差过滤
+                    <select id="min-bps">
+                      <option value="-9999">全部显示</option>
+                      <option value="0">正毛差 (≥ 0 bps)</option>
+                      <option value="5">≥ 5 bps (0.05%)</option>
+                      <option value="15">≥ 15 bps (0.15%)</option>
+                    </select>
+                  </label>
+                </search>
+              </div>
+
+              <!-- Mode C Institutional Calibration Bar -->
+              <div class="arb-toolbar" aria-label="实盘口径与分层筛选">
+                <div class="arb-grp">
+                  <span class="arb-lbl">币池:</span>
+                  <button type="button" class="pill-btn-xs active" data-pool-mode="scan">🔥 全市场机会扫描</button>
+                  <button type="button" class="pill-btn-xs" data-pool-mode="core">核心25币+观察池</button>
+                </div>
+
+                <div class="arb-grp">
+                  <label class="arb-lbl" for="target-notional">单笔:</label>
+                  <input id="target-notional" class="notional-inp" type="text" inputmode="numeric" value="100000" aria-label="单笔目标金额(USDT)" />
+                  <span class="c-muted" style="font-size:11.5px;">U</span>
+                  <button type="button" class="pill-btn-xs" data-notional="50000">5万</button>
+                  <button type="button" class="pill-btn-xs active" data-notional="100000">10万</button>
+                  <button type="button" class="pill-btn-xs" data-notional="250000">25万</button>
+                  <button type="button" class="pill-btn-xs" data-notional="500000">50万</button>
+                </div>
+
+                <div class="arb-grp">
+                  <span class="arb-lbl">执行:</span>
+                  <fieldset class="exec-radio-group">
+                    <legend class="sr-only">套利执行方式</legend>
+                    <label class="exec-radio-opt"><input type="radio" name="exec_mode" value="mt" checked /><span>M+T 对冲</span></label>
+                    <label class="exec-radio-opt"><input type="radio" name="exec_mode" value="taker" /><span>双T 扫盘</span></label>
+                    <label class="exec-radio-opt"><input type="radio" name="exec_mode" value="maker" /><span>双M 挂单</span></label>
+                  </fieldset>
+                </div>
+
+                <div class="arb-grp">
+                  <span class="arb-lbl">分层:</span>
+                  <button type="button" class="pill-btn-xs active" data-sig-filter="all">全部</button>
+                  <button type="button" class="pill-btn-xs" data-sig-filter="exec">🟢 仅可执行</button>
+                  <button type="button" class="pill-btn-xs" data-sig-filter="anomaly">⚡ 仅异动/逼空</button>
+                </div>
+
+                <button id="open-vip-fee" type="button" class="btn" style="border-color:#38bdf8;color:#7dd3fc;">
+                  ⚙️ VIP 费率设置 <span id="vip-fee-badge" class="mono" style="font-size:11px;opacity:0.85;">(7所)</span>
+                </button>
+                <span id="fx-dw-status" class="mono c-muted" style="font-size:11.5px;margin-left:auto;">USDC/USDT 1.0000 · 充提巡检同步中</span>
+              </div>
+
+              <div class="divider-top flex-wrap">
+                <span class="c-muted" style="font-size:12px;font-weight:600;">主表渠道列（默认聚焦 7 大主力所，可勾选扩展渠道；点币种行自动触发 10 万 U L2 盘口穿透）：</span>
+                <div id="venue-checkboxes" class="flex-wrap"></div>
+              </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="t1-caption" class="table-wrapper">
+              <table>
+                <caption id="t1-caption" class="sr-only">跨所实时价格与最大可吃价差对比表</caption>
+                <thead id="t1-head"></thead>
+                <tbody id="t1-body">
+                  <tr><td colspan="12" class="c-muted" style="padding:20px;">正在拉取 12 家交易所真实盘口报价...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="t1-pagination" class="pager-bar" aria-label="表一分页导航"></div>
+          </div>
+        </section>
+
+        <!-- PANEL 2: Per-Exchange Volume & Open Interest -->
+        <section id="panel-t2" role="tabpanel" aria-labelledby="tab-t2" data-panel="t2" hidden="until-found">
+          <div class="tab-panel-inner">
+            <div class="panel-ctrl">
+              <div class="row-between">
+                <div>
+                  <h2 id="sec2-heading" style="display:inline;">表二 · 交易所基础信息与分所 24h 成交额 / 持仓量 (OI) 明细表</h2>
+                  <span class="c-muted" style="margin-left:8px;font-size:12px;">每个交易所独立的买一/卖一原代码、单币折算价、24h 成交额、持仓量 (OI) 与费率</span>
+                </div>
+                <search class="flex-wrap">
+                  <label for="t2-search" class="sr-only">搜索表二币种、交易所或原始代码</label>
+                  <input id="t2-search" class="tbl-search-input" type="search" placeholder="🔍 搜索币种 / 交易所 / 原代码 (如 ETH, Binance)..." />
+                  <label class="chk-label">
+                    <input id="sync-selected-coin" type="checkbox" />
+                    <span>仅看焦点币 (<b id="sync-coin-label" class="c-accent">BTC</b>)</span>
+                  </label>
+                  <label for="t2-sort" class="sr-only">表二排序方式</label>
+                  <select id="t2-sort">
+                    <option value="oi">按本所持仓量 (OI) 排序 ↓</option>
+                    <option value="vol">按本所 24h 成交额排序 ↓</option>
+                    <option value="turnover">按量/仓换手率 (Vol/OI) 排序 ↓</option>
+                  </select>
+                </search>
+              </div>
+              <div id="exch-summary-cards" class="exch-grid"></div>
+              <div id="t2-venue-pills" class="divider-top flex-wrap"></div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="t2-caption" class="table-wrapper">
+              <table>
+                <caption id="t2-caption" class="sr-only">各交易所独立 24h 成交额与持仓量明细表</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">交易所 / 链上平台</th>
+                    <th scope="col">币种</th>
+                    <th scope="col">类型</th>
+                    <th scope="col">本所原始代码</th>
+                    <th scope="col" class="num">本所原始 买一 / 卖一</th>
+                    <th scope="col" class="num">折算单币价 (U)</th>
+                    <th scope="col" class="num">本所 24h 成交额 (U)</th>
+                    <th scope="col" class="num">本所持仓量 OI (U)</th>
+                    <th scope="col" class="num">OI 全网占比</th>
+                    <th scope="col" class="num">量/仓换手率</th>
+                    <th scope="col" class="num">资金费率 (8h折算)</th>
+                    <th scope="col" class="num">一档买卖厚度 (U)</th>
+                  </tr>
+                </thead>
+                <tbody id="t2-body">
+                  <tr><td colspan="12" class="c-muted" style="padding:20px;">正在加载各交易所实时持仓与成交明细...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="t2-pagination" class="pager-bar" aria-label="表二分页导航"></div>
+          </div>
+        </section>
+
+        <!-- PANEL 3: Custom Watchlist -->
+        <section id="panel-t3" role="tabpanel" aria-labelledby="tab-t3" data-panel="t3" hidden="until-found">
+          <div class="tab-panel-inner">
+            <div class="panel-ctrl" style="border-color:#2b4263;">
+              <div class="row-between">
+                <div>
+                  <h2 id="sec3-heading" style="display:inline;">表三 · 自定义观察池</h2>
+                  <span id="t3-nas-badge" class="tag-chip" style="margin-left:6px;display:none;"></span>
+                  <span class="c-muted" style="margin-left:8px;font-size:12px;">融合 12 所实时盘口 + 本地 NAS 数据湖（历史 ATH / 分位 / 波动率 / 大户多空比 / 10.11暴跌插针）</span>
+                </div>
+                <search class="flex-wrap">
+                  <label for="t3-search" class="sr-only">搜索观察池币种或数据湖标签</label>
+                  <input id="t3-search" class="tbl-search-input" type="search" placeholder="🔍 搜索观察池币种 / 覆盖标签 (如 HYPE, L2)..." />
+                </search>
+              </div>
+              <div class="divider-top flex-wrap" id="quick-add-chips">
+                <span class="c-muted" style="font-size:11.5px;">一键试加稳定币/生态币：</span>
+                <button type="button" class="btn btn-sm" data-quick-add="USD1" style="border-color:#38bdf8;color:#38bdf8;">+ USD1</button>
+                <button type="button" class="btn btn-sm" data-quick-add="USDGO" style="border-color:#38bdf8;color:#38bdf8;">+ USDGO</button>
+                <button type="button" class="btn btn-sm" data-quick-add="FDUSD">+ FDUSD</button>
+                <button type="button" class="btn btn-sm" data-quick-add="USDC">+ USDC</button>
+                <button type="button" class="btn btn-sm" data-quick-add="ORDI">+ ORDI</button>
+                <button type="button" class="btn btn-sm" data-quick-add="PENDLE">+ PENDLE</button>
+                <button type="button" class="btn btn-sm" data-quick-add="GMX">+ GMX</button>
+              </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="t3-caption" class="table-wrapper">
+              <table>
+                <caption id="t3-caption" class="sr-only">自定义观察池多维指标汇总表</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">观察池币种 (点击设为焦点)</th>
+                    <th scope="col" class="num">全网公允价 (VWAP)</th>
+                    <th scope="col" class="num">24h / 7d / 30d 涨跌</th>
+                    <th scope="col" class="num">距ATH回撤 / 52周分位</th>
+                    <th scope="col" class="num">跨所可吃差 (扣费净利)</th>
+                    <th scope="col" class="num">全网24h量 / 总OI / 放量RVOL</th>
+                    <th scope="col" class="num">大户持仓比 / 散户人数比</th>
+                    <th scope="col" class="num">30D年化波幅 / 10.11暴跌插针</th>
+                    <th scope="col">本地数据湖资产覆盖</th>
+                    <th scope="col" class="num">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="t3-body">
+                  <tr><td colspan="10" class="c-muted" style="padding:18px;">正在从 NAS 数据湖与实时盘口合成观察池指标...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="t3-pagination" class="pager-bar" aria-label="表三分页导航"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Minimalist Account VIP Fee Schedule Dialog (No Op-Key Lock) -->
+  <dialog id="vip-fee-dialog" class="vip-dialog" closedby="any" aria-labelledby="vip-fee-title">
+    <form id="vip-fee-form" method="post" novalidate>
+      <div class="dlg-head">
+        <h1 id="vip-fee-title">⚙️ 账户 VIP 手续费率设置（单位：bps）</h1>
+        <button id="vip-fee-close" type="button" class="btn btn-sm">✕ 关闭</button>
+      </div>
+      <p class="c-muted" style="margin:0 0 8px;font-size:12px;line-height:1.55;">
+        <code>1 bps = 0.01%</code>（例如 <code>2.0</code> 代表 0.02%，支持填负值如 <code>-0.5</code> 表示 Maker 返佣）。修改后立即参与全表扣费净利与后端预警测算。
+      </p>
+      <div class="flex-wrap" style="margin-bottom:8px;gap:6px;">
+        <button id="vip-preset-retail" type="button" class="pill-btn-xs">填入普通默认费率</button>
+        <button id="vip-preset-vip" type="button" class="pill-btn-xs">填入参考大户 VIP 模板</button>
+        <span id="vip-cost-preview" class="mono c-accent" style="font-size:11.5px;margin-left:auto;"></span>
+      </div>
+
+      <div class="vip-table-wrap">
+        <table class="vip-table">
+          <thead>
+            <tr>
+              <th scope="col" style="width:46px;">启用</th>
+              <th scope="col">主力交易所</th>
+              <th scope="col">合约 Maker</th>
+              <th scope="col">合约 Taker</th>
+              <th scope="col">现货 Maker</th>
+              <th scope="col">现货 Taker</th>
+            </tr>
+          </thead>
+          <tbody id="vip-primary-rows"></tbody>
+        </table>
+      </div>
+
+      <details style="margin:8px 0;">
+        <summary class="c-muted" style="cursor:pointer;font-size:12px;font-weight:600;">展开扩展交易所费率（Gate / KuCoin / BingX / HTX / Coinbase 等）</summary>
+        <div class="vip-table-wrap" style="margin-top:6px;">
+          <table class="vip-table">
+            <thead>
+              <tr>
+                <th scope="col" style="width:46px;">启用</th>
+                <th scope="col">扩展交易所</th>
+                <th scope="col">合约 Maker</th>
+                <th scope="col">合约 Taker</th>
+                <th scope="col">现货 Maker</th>
+                <th scope="col">现货 Taker</th>
+              </tr>
+            </thead>
+            <tbody id="vip-extended-rows"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <div id="vip-fee-msg" role="status" aria-live="polite" class="c-accent" style="font-size:12px;min-height:18px;margin:6px 0 10px;"></div>
+      <div class="flex-wrap" style="justify-content:flex-end;">
+        <button id="vip-fee-cancel" type="button" class="btn">取消</button>
+        <button id="vip-fee-save" type="submit" class="btn active">保存并立即生效</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Light-Dismiss Dialog for Operator Key Unlock (shared quant_api_key with OI Monitor) -->
+  <dialog id="op-key-dialog" class="op-dialog" closedby="any" aria-labelledby="op-key-title">
+    <div class="dlg-head">
+      <h1 id="op-key-title">🔑 运营 Key 解锁</h1>
+      <button id="op-key-close" type="button" class="btn btn-sm">✕ 关闭</button>
+    </div>
+    <p class="c-muted" style="margin:0;font-size:12px;line-height:1.55;">
+      只读看盘无需 Key。修改观察池或发送飞书测试卡片需验证运营 Key（与「OI 异常监控」共享当前浏览器 localStorage，填一次互通）。
+    </p>
+    <div class="dlg-field">
+      <label for="inp-op-key">运营 API Key</label>
+      <input id="inp-op-key" type="text" autofocus spellcheck="false" autocomplete="off" data-1p-ignore="true" data-lpignore="true" placeholder="粘贴 oim_ 开头的运营 Key..." />
+    </div>
+    <div id="op-key-msg" class="c-warn" style="font-size:12px;min-height:18px;margin-bottom:10px;"></div>
+    <div class="flex-wrap" style="justify-content:flex-end;">
+      <button id="btn-op-key-clear" type="button" class="btn btn-danger">清除并锁定</button>
+      <button id="btn-op-key-save" type="button" class="btn active">验证并解锁</button>
+    </div>
+  </dialog>
+
+  <script>
+    const SUBPATH_PREFIX = location.pathname.startsWith('/oi-monitor/') ? '/oi-monitor' : '';
+    if (SUBPATH_PREFIX) {
+      const nOi = document.getElementById('nav-oi');
+      const nRad = document.getElementById('nav-radar');
+      const nHome = document.getElementById('nav-home');
+      const nDoc = document.getElementById('nav-docs');
+      if (nOi) nOi.href = SUBPATH_PREFIX + '/';
+      if (nRad) nRad.href = SUBPATH_PREFIX + '/radar';
+      if (nHome) nHome.href = SUBPATH_PREFIX + '/console';
+      if (nDoc) nDoc.href = SUBPATH_PREFIX + '/docs';
+    }
+    const BASE_CANDIDATES = SUBPATH_PREFIX ? [SUBPATH_PREFIX] : [''];
+
+    let apiBase = BASE_CANDIDATES[0];
+
+    const PRIMARY_VENUE_IDS = ['binance', 'okx', 'bitget', 'mexc', 'bybit', 'hyperliquid', 'aster'];
+    const PERP_ONLY_VENUES = new Set(['hyperliquid', 'aster', 'deribit', 'dydx']);
+    const DEX_POOL_VENUES = new Set(['uniswap', 'pancake', 'solana']);
+    const USDC_QUOTE_VENUES = new Set(['hyperliquid', 'dydx', 'deribit']);
+
+    const DEFAULT_VENUES = [
+      { id: 'binance', name: 'Binance', kind: 'CEX永续', feeBps: 4.0, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'okx', name: 'OKX', kind: 'CEX永续', feeBps: 5.0, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'bitget', name: 'Bitget', kind: 'CEX永续', feeBps: 6.0, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'mexc', name: 'MEXC', kind: 'CEX永续', feeBps: 2.0, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'bybit', name: 'Bybit', kind: 'CEX永续', feeBps: 5.5, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'hyperliquid', name: 'Hyperliquid', kind: '链上永续', feeBps: 3.5, core: true, hasOi: true, quoteCcy: 'USDC' },
+      { id: 'aster', name: 'Aster', kind: '链上永续', feeBps: 3.5, core: true, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'gate', name: 'Gate', kind: 'CEX永续', feeBps: 5.0, core: false, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'kucoin', name: 'KuCoin', kind: 'CEX永续', feeBps: 6.0, core: false, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'bingx', name: 'BingX', kind: 'CEX永续', feeBps: 5.0, core: false, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'htx', name: 'HTX', kind: 'CEX永续', feeBps: 5.0, core: false, hasOi: true, quoteCcy: 'USDT' },
+      { id: 'coinbase', name: 'Coinbase', kind: 'CEX美金现货', feeBps: 6.0, core: false, hasOi: false, quoteCcy: 'USD' },
+      { id: 'deribit', name: 'Deribit', kind: '期权/永续', feeBps: 5.0, core: false, hasOi: true, quoteCcy: 'USDC' },
+      { id: 'dydx', name: 'dYdX v4', kind: '链上订单簿', feeBps: 5.0, core: false, hasOi: true, quoteCcy: 'USDC' },
+      { id: 'uniswap', name: 'Uniswap', kind: 'EVM池子', feeBps: 5.0, core: false, hasOi: false, quoteCcy: 'USD' },
+      { id: 'pancake', name: 'PancakeSwap', kind: 'BSC池子', feeBps: 5.0, core: false, hasOi: false, quoteCcy: 'USDT' },
+      { id: 'solana', name: 'Solana DEX', kind: 'Solana池子', feeBps: 4.0, core: false, hasOi: false, quoteCcy: 'USDC' }
+    ];
+
+    const DEFAULT_FEE_PROFILE = {
+      notional_u: 100000,
+      exec_mode: 'mt',
+      venues: {
+        binance:     { perp_maker: 1.8, perp_taker: 4.0, spot_maker: 7.5, spot_taker: 10.0, enabled: true },
+        okx:         { perp_maker: 2.0, perp_taker: 5.0, spot_maker: 8.0, spot_taker: 10.0, enabled: true },
+        bitget:      { perp_maker: 2.0, perp_taker: 6.0, spot_maker: 8.0, spot_taker: 10.0, enabled: true },
+        mexc:        { perp_maker: 0.0, perp_taker: 2.0, spot_maker: 0.0, spot_taker: 5.0,  enabled: true },
+        bybit:       { perp_maker: 2.0, perp_taker: 5.5, spot_maker: 8.0, spot_taker: 10.0, enabled: true },
+        hyperliquid: { perp_maker: 1.0, perp_taker: 3.5, spot_maker: 1.0, spot_taker: 3.5,  enabled: true },
+        aster:       { perp_maker: 1.0, perp_taker: 3.5, spot_maker: 1.0, spot_taker: 3.5,  enabled: true },
+        gate:        { perp_maker: 1.5, perp_taker: 5.0, spot_maker: 8.0, spot_taker: 10.0, enabled: false },
+        kucoin:      { perp_maker: 2.0, perp_taker: 6.0, spot_maker: 8.0, spot_taker: 10.0, enabled: false },
+        bingx:       { perp_maker: 2.0, perp_taker: 5.0, spot_maker: 8.0, spot_taker: 10.0, enabled: false },
+        htx:         { perp_maker: 2.0, perp_taker: 5.0, spot_maker: 8.0, spot_taker: 10.0, enabled: false },
+        coinbase:    { perp_maker: 2.5, perp_taker: 6.0, spot_maker: 4.0, spot_taker: 6.0,  enabled: false },
+        deribit:     { perp_maker: 0.0, perp_taker: 5.0, spot_maker: 0.0, spot_taker: 5.0,  enabled: false },
+        dydx:        { perp_maker: 1.0, perp_taker: 5.0, spot_maker: 1.0, spot_taker: 5.0,  enabled: false }
+      },
+      updated_at_ms: 0
+    };
+
+    function loadLocalFeeProfile() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('qdh_fee_profile_v2') || 'null');
+        if (raw && typeof raw === 'object' && raw.venues) return mergeFeeProfile(raw);
+      } catch (_) {}
+      return mergeFeeProfile(null);
+    }
+
+    function mergeFeeProfile(raw) {
+      const out = {
+        notional_u: Number(raw?.notional_u) >= 1000 ? Number(raw.notional_u) : DEFAULT_FEE_PROFILE.notional_u,
+        exec_mode: ['mt', 'taker', 'maker'].includes(raw?.exec_mode) ? raw.exec_mode : DEFAULT_FEE_PROFILE.exec_mode,
+        venues: {},
+        updated_at_ms: Number(raw?.updated_at_ms || 0)
+      };
+      for (const [vid, def] of Object.entries(DEFAULT_FEE_PROFILE.venues)) {
+        const rv = raw?.venues?.[vid] || {};
+        out.venues[vid] = {
+          perp_maker: Number.isFinite(Number(rv.perp_maker)) ? Number(rv.perp_maker) : def.perp_maker,
+          perp_taker: Number.isFinite(Number(rv.perp_taker)) ? Number(rv.perp_taker) : def.perp_taker,
+          spot_maker: Number.isFinite(Number(rv.spot_maker)) ? Number(rv.spot_maker) : def.spot_maker,
+          spot_taker: Number.isFinite(Number(rv.spot_taker)) ? Number(rv.spot_taker) : def.spot_taker,
+          enabled: typeof rv.enabled === 'boolean' ? rv.enabled : def.enabled
+        };
+      }
+      return out;
+    }
+
+    let state = {
+      activeTab: 't1',
+      venues: DEFAULT_VENUES,
+      coins: [],
+      watchlist: JSON.parse(localStorage.getItem('qdh_watchlist') || '["BTC","ETH","SOL","HYPE","PEPE"]'),
+      extraSyms: [],
+      focusSym: 'BTC',
+      expandedSym: null,
+      cat: 'perp',
+      poolMode: 'scan',
+      signalFilter: 'all',
+      spreadMode: 'exec',
+      t2VenueFilter: 'ALL',
+      visibleVenues: new Set(PRIMARY_VENUE_IDS),
+      feeProfile: loadLocalFeeProfile(),
+      usdcUsdtRate: 1.0,
+      dwSummary: {},
+      dwMeta: {},
+      l2Cache: {},
+      l2Detail: {},
+      l2Loading: {},
+      perp: {},
+      spot: {},
+      venueTotals: {},
+      dossierRows: [],
+      prevLast: {},
+      flashes: {},
+      bestPathKey: {},
+      holdSec: {},
+      tsUtcMs: 0,
+      lastPollMs: 0,
+      pager: {
+        t1: { page: 1, size: 15, sizes: [10, 15, 20, 50], lastKey: '' },
+        t2: { page: 1, size: 20, sizes: [10, 20, 50, 100], lastKey: '' },
+        t3: { page: 1, size: 10, sizes: [5, 10, 20, 50], lastKey: '' }
+      },
+      venueUiKey: ''
+    };
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtU(n) {
+      if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) return '—';
+      if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+      if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+      return n.toFixed(0);
+    }
+
+    function fmtPx(px, dec = 4) {
+      if (px === null || px === undefined || !Number.isFinite(px) || px <= 0) return '—';
+      if (px < 0.0005) return px.toFixed(8);
+      if (px < 0.05) return px.toFixed(6);
+      if (px < 1) return px.toFixed(Math.max(4, dec));
+      if (px >= 1000) return px.toFixed(2);
+      return px.toFixed(dec);
+    }
+
+    function fmtPct(v, digits = 2) {
+      if (v === null || v === undefined || !Number.isFinite(v)) return '<span class="c-muted">—</span>';
+      const cls = v > 0 ? 'c-up' : (v < 0 ? 'c-down' : 'c-muted');
+      return `<span class="${cls}">${v > 0 ? '+' : ''}${v.toFixed(digits)}%</span>`;
+    }
+
+    function getSavedApiKey() {
+      return (localStorage.getItem('quant_api_key') || '').trim();
+    }
+
+    function normalizeOpKeyInput(raw) {
+      let k = String(raw || '').replace(/[\u200B-\u200D\uFEFF\r\n]/g, '').trim();
+      k = k.replace(/^(?:QUANT_API_KEY|X-API-Key)\s*[:=]\s*/i, '').trim();
+      k = k.replace(/^Bearer\s+/i, '').trim();
+      k = k.replace(/^[`'"“”‘’\s]+|[`'"“”‘’\s]+$/g, '').trim();
+      return k;
+    }
+
+    function refreshOpKeyBtn() {
+      const btn = document.getElementById('btn-op-key');
+      if (!btn) return;
+      const hasK = !!getSavedApiKey();
+      btn.textContent = hasK ? '🔓 运营已解锁' : '🔑 运营解锁';
+      btn.style.borderColor = hasK ? 'rgba(52, 211, 153, 0.55)' : '';
+    }
+
+    function promptOpKeyUnlock(reason = '') {
+      const btn = document.getElementById('btn-op-key');
+      if (btn) btn.hidden = false;
+      const dlg = document.getElementById('op-key-dialog');
+      if (!dlg) return;
+      document.getElementById('op-key-msg').textContent = reason;
+      document.getElementById('inp-op-key').value = getSavedApiKey();
+      if (!dlg.open) dlg.showModal();
+    }
+
+    function attachLightDismissFallback(dialogEl) {
+      if (!dialogEl || ('closedBy' in HTMLDialogElement.prototype)) return;
+      const outside = (e) => {
+        const r = dialogEl.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialogEl.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+      dialogEl.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e)) dialogEl.close();
+        pressedOutside = false;
+      });
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const apiKey = getSavedApiKey();
+      const headers = Object.assign({}, opts.headers || {});
+      if (apiKey) headers['X-API-Key'] = apiKey;
+      const method = String(opts.method || 'GET').toUpperCase();
+      const bases = Array.from(new Set([apiBase, ...BASE_CANDIDATES]));
+      for (const base of bases) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 5000);
+          const r = await fetch(`${base}${path}`, { ...opts, headers, signal: ctrl.signal });
+          clearTimeout(t);
+          if (r.ok) {
+            apiBase = base;
+            return await r.json();
+          }
+          if (r.status === 401) {
+            apiBase = base;
+            let detail = 'Unauthorized';
+            try {
+              const body = await r.json();
+              detail = body?.detail || detail;
+            } catch (_) {}
+            if (opts.throwOnError) {
+              const err = new Error(detail);
+              err.status = 401;
+              throw err;
+            }
+            if (method !== 'GET' && method !== 'HEAD') {
+              promptOpKeyUnlock('此写操作需要运营 Key 解锁（与 OI 监控共用同一 Key）。');
+              return { __unauthorized: true, status: 401, detail };
+            }
+            return null;
+          }
+          if (opts.throwOnError) {
+            const err = new Error(`HTTP ${r.status}`);
+            err.status = r.status;
+            throw err;
+          }
+        } catch (err) {
+          if (opts.throwOnError && err && err.status) throw err;
+        }
+      }
+      if (opts.throwOnError) {
+        throw new Error('网络异常或服务暂不可达');
+      }
+      return null;
+    }
+
+    function syncToolbarFromProfile() {
+      const prof = state.feeProfile || DEFAULT_FEE_PROFILE;
+      const nInp = document.getElementById('target-notional');
+      if (nInp && document.activeElement !== nInp) nInp.value = String(Math.round(prof.notional_u || 100000));
+      document.querySelectorAll('[data-notional]').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.notional) === Math.round(prof.notional_u || 100000));
+      });
+      document.querySelectorAll('input[name="exec_mode"]').forEach(r => {
+        r.checked = (r.value === (prof.exec_mode || 'mt'));
+      });
+      const enCnt = Object.values(prof.venues || {}).filter(v => v && v.enabled).length;
+      const badge = document.getElementById('vip-fee-badge');
+      if (badge) {
+        const modeTxt = prof.exec_mode === 'taker' ? '双T' : (prof.exec_mode === 'maker' ? '双M' : 'M+T');
+        badge.textContent = `(${enCnt}所·${modeTxt})`;
+      }
+      const fxEl = document.getElementById('fx-dw-status');
+      if (fxEl) {
+        const rate = Number.isFinite(state.usdcUsdtRate) ? state.usdcUsdtRate.toFixed(4) : '1.0000';
+        const dm = state.dwMeta || {};
+        const cov = Array.isArray(dm.covered_venues) ? dm.covered_venues.length : 0;
+        const byNote = dm.bybit_status === 'active' ? '5所全通' : 'Bybit待配Key';
+        fxEl.textContent = `USDC/USDT ${rate} · 充提 ${cov}/5 CEX (${byNote})`;
+      }
+    }
+
+    async function fetchL2Check(sym, cat, force = false) {
+      if (!sym) return;
+      const key = `${sym}_${cat}`;
+      const existing = state.l2Detail[key];
+      if (!force && existing && (Date.now() - (existing._clientAt || 0)) < 14000) return;
+      if (state.l2Loading[key]) return;
+      state.l2Loading[key] = true;
+      renderTable1(0);
+      try {
+        const notional = Math.round(state.feeProfile?.notional_u || 100000);
+        const em = state.feeProfile?.exec_mode || 'mt';
+        const q = `/v1/live/orderbook-check?sym=${encodeURIComponent(sym)}&notional=${notional}&cat=${encodeURIComponent(cat)}&exec_mode=${encodeURIComponent(em)}${force ? '&force=true' : ''}`;
+        const res = await apiFetch(q);
+        if (res && res.sym) {
+          res._clientAt = Date.now();
+          state.l2Detail[key] = res;
+        }
+      } finally {
+        state.l2Loading[key] = false;
+        renderTable1(0);
+      }
+    }
+
+    async function pollLiveQuotes() {
+      const qs = new URLSearchParams();
+      qs.set('mode', state.poolMode || 'scan');
+      if (state.extraSyms.length) qs.set('extra', state.extraSyms.join(','));
+      const data = await apiFetch(`/v1/live/radar?${qs.toString()}`);
+      if (!data) return;
+
+      const elapsedSec = state.lastPollMs > 0 ? Math.max(1, Math.round((Date.now() - state.lastPollMs) / 1000)) : 2;
+      state.lastPollMs = Date.now();
+      state.tsUtcMs = Number(data.ts_utc_ms || Date.now());
+      state.venues = data.venues || DEFAULT_VENUES;
+      state.coins = data.coins || [];
+      if (Number.isFinite(Number(data.usdc_usdt_rate)) && Number(data.usdc_usdt_rate) > 0.9) {
+        state.usdcUsdtRate = Number(data.usdc_usdt_rate);
+      }
+      if (data.fee_profile && Number(data.fee_profile.updated_at_ms || 0) > Number(state.feeProfile?.updated_at_ms || 0)) {
+        state.feeProfile = mergeFeeProfile(data.fee_profile);
+        localStorage.setItem('qdh_fee_profile_v2', JSON.stringify(state.feeProfile));
+      }
+      state.dwSummary = data.dw_summary || {};
+      state.dwMeta = data.dw_meta || {};
+      state.l2Cache = data.l2_cache || {};
+      if (Array.isArray(data.watchlist) && data.watchlist.length) {
+        state.watchlist = data.watchlist;
+        localStorage.setItem('qdh_watchlist', JSON.stringify(state.watchlist));
+      }
+      if (data.total_universe_coins) {
+        document.getElementById('uni-count-label').textContent = `${data.total_universe_coins}+`;
+      }
+      state.venueTotals = data.venue_totals || {};
+      state.stableMonitor = data.stablecoin_monitor || [];
+      state.activeAlerts = data.active_alerts || [];
+      state.alertCfgSummary = data.alert_config_summary || {};
+      const fDot = document.getElementById('feishu-status-dot');
+      if (fDot) {
+        const bound = state.alertCfgSummary.has_webhook || state.alertCfgSummary.has_app_bot;
+        const ld = state.alertCfgSummary.last_delivery || null;
+        if (bound && ld && ld.ok === false) {
+          fDot.style.color = '#ef4444';
+          fDot.title = `飞书最近一次推送失败: ${ld.detail || '未知错误'}`;
+        } else {
+          fDot.style.color = bound ? '#10b981' : '#f59e0b';
+          fDot.title = bound ? '飞书推送通道已绑定就绪' : '点击绑定飞书群Webhook或机器人';
+        }
+      }
+      state.perp = data.perp || {};
+      state.spot = data.spot || {};
+      state.flashes = {};
+
+      const activeDict = state.cat === 'spot' ? state.spot : state.perp;
+      state.coins.forEach(c => {
+        const m = (Object.keys(activeDict[c.sym] || {}).length ? activeDict[c.sym] : state.spot[c.sym]) || {};
+        Object.keys(m).forEach(vid => {
+          const k = `${c.sym}_${vid}`;
+          const cur = m[vid].last;
+          const prev = state.prevLast[k];
+          if (prev !== undefined && cur !== prev) {
+            state.flashes[k] = cur > prev ? 'flash-up' : 'flash-down';
+          }
+          state.prevLast[k] = cur;
+        });
+      });
+
+      const activeVenues = Object.values(state.venueTotals).filter(x => (x?.vol24hU || 0) > 0).length;
+      const tStr = new Date(data.ts_utc_ms || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
+      document.getElementById('live-status-text').textContent = `实时在线 (${activeVenues} 渠道 · ${state.poolMode === 'scan' ? '全市场扫描' : '核心池'} · ${tStr})`;
+      syncToolbarFromProfile();
+      renderStableMonitor();
+      renderVenueCheckboxes();
+      renderTable1(elapsedSec);
+      renderTable2();
+    }
+
+    function renderStableMonitor() {
+      const list = state.stableMonitor || [];
+      const box = document.getElementById('stable-monitor-pills');
+      const badge = document.getElementById('stable-alert-badge');
+      if (!box || !list.length) return;
+
+      const alerts = list.filter(x => x.level === 'critical' || x.level === 'warn');
+      if (alerts.length > 0) {
+        const hasCrit = alerts.some(x => x.level === 'critical');
+        badge.className = hasCrit ? 'tag-chip c-down' : 'tag-chip c-warn';
+        badge.textContent = `⚠️ ${alerts.length} 个稳定币偏离/价差提醒 (${alerts.slice(0, 3).map(a => `${a.sym} ${a.reason}`).join(' | ')})`;
+      } else {
+        badge.className = 'tag-chip c-up';
+        badge.textContent = `✓ ${list.length} 个稳定币锚定正常`;
+      }
+
+      const shown = list.filter(x => x.featured || x.level !== 'ok').slice(0, 9);
+      box.innerHTML = shown.map(it => {
+        const bdr = it.level === 'critical' ? 'border-color:#ef4444;background:rgba(239,68,68,0.12);'
+          : (it.level === 'warn' ? 'border-color:#f59e0b;background:rgba(245,158,11,0.12);' : '');
+        const devCls = Math.abs(it.peg_dev_bps) >= 20 ? (Math.abs(it.peg_dev_bps) >= 50 ? 'c-down' : 'c-warn') : 'c-muted';
+        const icon = it.level === 'critical' ? '🚨 ' : (it.level === 'warn' ? '⚠️ ' : '');
+        const netU = Number(it.net_profit_10k_u || 0);
+        const netStr = netU > 0 ? ` · <b class="c-up">净赚+$${netU.toFixed(1)}/万U</b>` : ` | 差${it.spread_bps.toFixed(1)}bp`;
+        return `<button type="button" class="btn btn-sm mono" data-stable-pick="${it.sym}" style="${bdr}" title="${it.name} · 最低 ${it.low_venue} ${it.low_px.toFixed(5)} / 最高 ${it.high_venue} ${it.high_px.toFixed(5)} (${it.venue_count}所)">
+          ${icon}<b>${it.sym}</b> <span>${it.vwap.toFixed(4)}</span>
+          <span class="${devCls}">(${it.peg_dev_bps >= 0 ? '+' : ''}${it.peg_dev_bps.toFixed(1)}bp${netStr})</span>
+        </button>`;
+      }).join('');
+    }
+
+    const TAB_IDS = ['t1', 't2', 't3'];
+
+    function selectBoardTab(tabKey, { focusTab = false } = {}) {
+      if (!TAB_IDS.includes(tabKey)) return;
+      state.activeTab = tabKey;
+      const tabs = Array.from(document.querySelectorAll('#board-tablist [role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('.tab-panels-stage > [role="tabpanel"]'));
+
+      tabs.forEach(tab => {
+        const active = tab.dataset.tab === tabKey;
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.tabIndex = active ? 0 : -1;
+        tab.toggleAttribute('focusgroupstart', active);
+        if (active) {
+          if (focusTab) tab.focus({ preventScroll: true });
+          try {
+            tab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+          } catch (_) {
+            tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
+      });
+
+      panels.forEach(panel => {
+        const active = panel.dataset.panel === tabKey;
+        if (active) {
+          panel.hidden = false;
+        } else {
+          panel.hidden = 'until-found';
+        }
+      });
+    }
+
+    function initTabsEnhancements() {
+      const tablist = document.getElementById('board-tablist');
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('.tab-panels-stage > [role="tabpanel"]'));
+
+      // Selection follows focus when arrowing through tabs (native focusgroup or fallback)
+      tablist.addEventListener('focusin', (e) => {
+        const tab = e.target.closest('[role="tab"]');
+        if (tab && tab.dataset.tab && tab.dataset.tab !== state.activeTab) {
+          selectBoardTab(tab.dataset.tab);
+        }
+      });
+
+      // Keyboard navigation across tabs (works both with and without native focusgroup)
+      tablist.addEventListener('keydown', (e) => {
+        const curTab = e.target.closest('[role="tab"]');
+        const curIdx = tabs.indexOf(curTab);
+        if (curIdx === -1) return;
+        let nextIdx = curIdx;
+        if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        else return;
+        e.preventDefault();
+        selectBoardTab(tabs[nextIdx].dataset.tab, { focusTab: true });
+      });
+
+      // Sync active tab when browser find-in-page reveals hidden="until-found" panel
+      panels.forEach(panel => {
+        panel.addEventListener('beforematch', () => {
+          if (panel.dataset.panel) selectBoardTab(panel.dataset.panel);
+        });
+      });
+
+      // Edge-fade fallback for browsers without scroll-driven animations
+      if (!CSS.supports('animation-timeline', 'scroll()') && tabs.length >= 2) {
+        const first = tabs[0], last = tabs[tabs.length - 1];
+        const io = new IntersectionObserver((entries) => {
+          for (const { target, intersectionRatio } of entries) {
+            tablist.classList.toggle(target === first ? 'more-start' : 'more-end', intersectionRatio < 1);
+          }
+        }, { root: tablist, threshold: 1, rootMargin: '1px' });
+        io.observe(first);
+        io.observe(last);
+      }
+    }
+
+    function paginateItems(tableKey, items) {
+      const cfg = state.pager[tableKey];
+      const total = items.length;
+      const totalPages = Math.max(1, Math.ceil(total / cfg.size));
+      if (cfg.page > totalPages) cfg.page = totalPages;
+      if (cfg.page < 1) cfg.page = 1;
+      const startIdx = (cfg.page - 1) * cfg.size;
+      const endIdx = Math.min(total, startIdx + cfg.size);
+      renderPaginationBar(tableKey, total, totalPages, startIdx, endIdx);
+      return items.slice(startIdx, endIdx);
+    }
+
+    function buildPageSequence(cur, total) {
+      if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+      const out = [1];
+      let lo = Math.max(2, cur - 1);
+      let hi = Math.min(total - 1, cur + 1);
+      if (cur <= 3) hi = 4;
+      if (cur >= total - 2) lo = total - 3;
+      if (lo > 2) out.push('…');
+      for (let p = lo; p <= hi; p++) out.push(p);
+      if (hi < total - 1) out.push('…');
+      out.push(total);
+      return out;
+    }
+
+    function renderPaginationBar(tableKey, total, totalPages, startIdx, endIdx) {
+      const el = document.getElementById(`${tableKey}-pagination`);
+      if (!el) return;
+      const cfg = state.pager[tableKey];
+      const sig = `${tableKey}|${cfg.page}|${cfg.size}|${total}|${totalPages}`;
+      if (cfg.lastKey === sig) return;
+      cfg.lastKey = sig;
+
+      const rangeTxt = total > 0 ? `显示第 ${startIdx + 1}–${endIdx} 条` : '显示 0 条';
+      const sizeOpts = cfg.sizes.map(sz =>
+        `<option value="${sz}" ${sz === cfg.size ? 'selected' : ''}>每页 ${sz} 条</option>`
+      ).join('');
+
+      const seq = buildPageSequence(cfg.page, totalPages);
+      const pageBtns = seq.map(p => {
+        if (p === '…') return `<span class="pager-ellipsis" aria-hidden="true">…</span>`;
+        const isCur = p === cfg.page;
+        return `<button type="button" class="pager-btn mono" data-page-tbl="${tableKey}" data-page-go="${p}" ${isCur ? 'aria-current="page"' : ''}>${p}</button>`;
+      }).join('');
+
+      el.innerHTML = `
+        <div class="pager-info">
+          <span>共 <b class="mono" style="color:var(--fg);">${total}</b> 条 · ${rangeTxt}</span>
+          <label class="flex-wrap" style="gap:5px;">
+            <span class="sr-only">每页显示条数</span>
+            <select data-page-size="${tableKey}" style="padding:3px 7px;font-size:12px;">${sizeOpts}</select>
+          </label>
+        </div>
+        <div class="pager-controls">
+          <button type="button" class="pager-btn" data-page-tbl="${tableKey}" data-page-go="1" ${cfg.page <= 1 ? 'disabled' : ''} aria-label="首页">« 首页</button>
+          <button type="button" class="pager-btn" data-page-tbl="${tableKey}" data-page-go="${cfg.page - 1}" ${cfg.page <= 1 ? 'disabled' : ''} aria-label="上一页">‹ 上一页</button>
+          ${pageBtns}
+          <button type="button" class="pager-btn" data-page-tbl="${tableKey}" data-page-go="${cfg.page + 1}" ${cfg.page >= totalPages ? 'disabled' : ''} aria-label="下一页">下一页 ›</button>
+          <button type="button" class="pager-btn" data-page-tbl="${tableKey}" data-page-go="${totalPages}" ${cfg.page >= totalPages ? 'disabled' : ''} aria-label="末页">末页 »</button>
+          <span class="c-muted mono" style="margin-left:4px;">第 ${cfg.page}/${totalPages} 页</span>
+        </div>
+      `;
+    }
+
+    function updateTabBadge(tabKey, count) {
+      const el = document.getElementById(`tab-count-${tabKey}`);
+      if (el) el.textContent = String(count);
+    }
+
+    function renderT3NasBadge(nasUp) {
+      const badge = document.getElementById('t3-nas-badge');
+      if (!badge) return;
+      if (!nasUp || !nasUp.mode) {
+        badge.style.display = 'none';
+        return;
+      }
+      badge.style.display = 'inline-block';
+      if (nasUp.mode === 'live') {
+        badge.className = 'tag-chip c-up';
+        badge.textContent = 'NAS 历史盘已同步';
+      } else if (nasUp.mode === 'stale') {
+        badge.className = 'tag-chip c-warn';
+        badge.textContent = '⚠️ NAS 离线 · 历史缓存';
+      } else {
+        badge.className = 'tag-chip c-down';
+        badge.textContent = '🔴 NAS 离线 · 仅实时盘口';
+      }
+    }
+
+    async function pollDossier() {
+      const symsParam = encodeURIComponent(state.watchlist.join(','));
+      const focusParam = encodeURIComponent(state.focusSym || state.watchlist[0] || 'BTC');
+      const d = await apiFetch(`/v1/live/dossier?syms=${symsParam}&focus=${focusParam}`);
+      if (!d) return;
+      state.dossierRows = d.rows || [];
+      state.nasUpstream = d.nas_upstream || null;
+      renderT3NasBadge(state.nasUpstream);
+      renderTable3();
+    }
+
+    async function toggleWatchlistCoin(sym, forceAdd = false) {
+      const s = sym.toUpperCase();
+      const prevWatchlist = [...state.watchlist];
+      const exists = state.watchlist.includes(s);
+      let res = null;
+      if (exists && !forceAdd) {
+        state.watchlist = state.watchlist.filter(x => x !== s);
+        res = await apiFetch('/v1/live/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'remove', sym: s })
+        });
+      } else if (!exists) {
+        state.watchlist.unshift(s);
+        res = await apiFetch('/v1/live/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'add', sym: s })
+        });
+      }
+      if (res && res.__unauthorized) {
+        state.watchlist = prevWatchlist;
+        return;
+      }
+      localStorage.setItem('qdh_watchlist', JSON.stringify(state.watchlist));
+      state.focusSym = s;
+      state.expandedSym = s;
+      document.getElementById('sync-coin-label').textContent = s;
+      await Promise.all([pollLiveQuotes(), pollDossier()]);
+    }
+
+    async function inspectCoinOnDemand(sym, addToWatch = false, targetTab = null) {
+      const s = sym.toUpperCase();
+      if (!state.extraSyms.includes(s)) state.extraSyms.push(s);
+      state.focusSym = s;
+      state.expandedSym = s;
+      document.getElementById('sync-coin-label').textContent = s;
+      if (addToWatch && !state.watchlist.includes(s)) {
+        await toggleWatchlistCoin(s, true);
+      } else {
+        await Promise.all([pollLiveQuotes(), pollDossier()]);
+      }
+      const nextTab = targetTab || (addToWatch ? 't3' : 't1');
+      if (nextTab === 't3') {
+        document.getElementById('t3-search').value = '';
+        state.pager.t3.page = 1;
+        renderTable3();
+      } else if (nextTab === 't2') {
+        document.getElementById('sync-selected-coin').checked = false;
+        document.getElementById('t2-search').value = s;
+        state.pager.t2.page = 1;
+        renderTable2();
+      } else if (nextTab === 't1') {
+        document.getElementById('t1-search').value = s;
+        state.pager.t1.page = 1;
+        renderTable1(0);
+      }
+      selectBoardTab(nextTab);
+    }
+
+    function renderVenueCheckboxes() {
+      const uiKey = `${state.venues.map(v => v.id).join(',')}|${Array.from(state.visibleVenues).sort().join(',')}|${state.t2VenueFilter}`;
+      if (state.venueUiKey === uiKey) return;
+      state.venueUiKey = uiKey;
+
+      document.getElementById('venue-checkboxes').innerHTML = state.venues.map(v => {
+        const checked = state.visibleVenues.has(v.id) ? 'checked' : '';
+        const ext = v.core ? '' : '<span class="c-muted">(扩展)</span>';
+        return `<label class="chk-label">
+          <input type="checkbox" data-venue-chk="${v.id}" ${checked} />
+          <span>${v.name}${ext}</span>
+        </label>`;
+      }).join('');
+
+      const pills = [{ id: 'ALL', name: `全部 ${state.venues.length} 渠道` }, ...state.venues];
+      document.getElementById('t2-venue-pills').innerHTML = pills.map(p => {
+        const cls = state.t2VenueFilter === p.id ? 'btn active' : 'btn';
+        return `<button type="button" class="${cls}" data-t2-venue="${p.id}">${p.name}</button>`;
+      }).join('');
+    }
+
+    function filterConsistentRadarVenues(entries, ratioTol = 1.80) {
+      if (!entries || entries.length <= 1) {
+        return {
+          keptIds: new Set((entries || []).map(x => x.v.id)),
+          excludedIds: new Set()
+        };
+      }
+      const sorted = [...entries].sort((a, b) => a.q.last - b.q.last);
+      const clusters = [];
+      for (const item of sorted) {
+        if (!clusters.length) {
+          clusters.push([item]);
+          continue;
+        }
+        const anchor = clusters[clusters.length - 1][0].q.last;
+        if (anchor > 0 && (item.q.last / anchor) <= ratioTol) {
+          clusters[clusters.length - 1].push(item);
+        } else {
+          clusters.push([item]);
+        }
+      }
+      if (clusters.length === 1) {
+        return {
+          keptIds: new Set(entries.map(x => x.v.id)),
+          excludedIds: new Set()
+        };
+      }
+      clusters.sort((a, b) => {
+        if (b.length !== a.length) return b.length - a.length;
+        const oiA = a.reduce((acc, x) => acc + (Number(x.q.oiU) || 0), 0);
+        const oiB = b.reduce((acc, x) => acc + (Number(x.q.oiU) || 0), 0);
+        if (oiB !== oiA) return oiB - oiA;
+        const volA = a.reduce((acc, x) => acc + (Number(x.q.vol24hU) || 0), 0);
+        const volB = b.reduce((acc, x) => acc + (Number(x.q.vol24hU) || 0), 0);
+        return volB - volA;
+      });
+      const keptIds = new Set(clusters[0].map(x => x.v.id));
+      const excludedIds = new Set(entries.filter(x => !keptIds.has(x.v.id)).map(x => x.v.id));
+      return { keptIds, excludedIds };
+    }
+
+    function isQuoteExecEligible(q, nowMs) {
+      if (!q || !Number.isFinite(q.last) || q.last <= 0) return false;
+      if (q.assetMismatch) return false;
+      const qual = q.quoteQuality || 'ok';
+      if (qual !== 'ok') return false;
+      if (q.hasRealBbo !== true) return false;
+      if (!(Number.isFinite(q.ask) && q.ask > 0 && Number.isFinite(q.bid) && q.bid > 0)) return false;
+      if (Number.isFinite(q.sourceTradeMs) && q.sourceTradeMs > 0 && nowMs > 0 && (nowMs - q.sourceTradeMs) > 300_000) {
+        return false;
+      }
+      return true;
+    }
+
+    function getFunding8hPct(q) {
+      if (!q) return null;
+      if (Number.isFinite(q.funding8hPct)) return q.funding8hPct;
+      if (Number.isFinite(q.fundingPct) && Number.isFinite(q.fundingIntervalH) && q.fundingIntervalH > 0 && q.fundingIntervalH <= 24) {
+        return q.fundingPct * (8.0 / q.fundingIntervalH);
+      }
+      return null;
+    }
+
+    function getVenueFeeCfg(vid) {
+      return state.feeProfile?.venues?.[vid] || DEFAULT_FEE_PROFILE.venues[vid] || {
+        perp_maker: 2.0, perp_taker: 5.0, spot_maker: 8.0, spot_taker: 10.0, enabled: false
+      };
+    }
+
+    function isVenueEnabledForPath(vid) {
+      const vc = state.feeProfile?.venues?.[vid];
+      if (vc && typeof vc.enabled === 'boolean') return vc.enabled;
+      return PRIMARY_VENUE_IDS.includes(vid);
+    }
+
+    function fxAdj(px, vid, isStable) {
+      if (!Number.isFinite(px) || px <= 0) return px;
+      if (!isStable && USDC_QUOTE_VENUES.has(vid)) {
+        return px * (state.usdcUsdtRate || 1.0);
+      }
+      return px;
+    }
+
+    function calcPerpFeeBps(buyId, sellId, buyVolU, sellVolU) {
+      const bf = getVenueFeeCfg(buyId), sf = getVenueFeeCfg(sellId);
+      const mode = state.feeProfile?.exec_mode || 'mt';
+      if (mode === 'taker') return 2 * (bf.perp_taker + sf.perp_taker);
+      if (mode === 'maker') return 2 * (bf.perp_maker + sf.perp_maker);
+      if (buyVolU > 0 && sellVolU > 0 && buyVolU < sellVolU) return 2 * (bf.perp_maker + sf.perp_taker);
+      if (buyVolU > 0 && sellVolU > 0 && sellVolU < buyVolU) return 2 * (bf.perp_taker + sf.perp_maker);
+      return 2 * Math.min(bf.perp_maker + sf.perp_taker, bf.perp_taker + sf.perp_maker);
+    }
+
+    function calcSpotFeeBps(buyId, sellId, buyVolU, sellVolU) {
+      const bf = getVenueFeeCfg(buyId), sf = getVenueFeeCfg(sellId);
+      const mode = state.feeProfile?.exec_mode || 'mt';
+      if (mode === 'taker') return bf.spot_taker + sf.spot_taker;
+      if (mode === 'maker') return bf.spot_maker + sf.spot_maker;
+      if (buyVolU > 0 && sellVolU > 0 && buyVolU < sellVolU) return bf.spot_maker + sf.spot_taker;
+      if (buyVolU > 0 && sellVolU > 0 && sellVolU < buyVolU) return bf.spot_taker + sf.spot_maker;
+      return Math.min(bf.spot_maker + sf.spot_taker, bf.spot_taker + sf.spot_maker);
+    }
+
+    function calcBasisFeeBps(vid) {
+      const vf = getVenueFeeCfg(vid);
+      const mode = state.feeProfile?.exec_mode || 'mt';
+      if (mode === 'taker') return 2 * (vf.spot_taker + vf.perp_taker);
+      if (mode === 'maker') return 2 * (vf.spot_maker + vf.perp_maker);
+      return 2 * Math.min(vf.spot_maker + vf.perp_taker, vf.spot_taker + vf.perp_maker);
+    }
+
+    function evalDwTransfer(sym, buyId, sellId) {
+      const sMap = state.dwSummary?.[sym];
+      const vName = id => (state.venues.find(x => x.id === id)?.name || id);
+      if (!sMap) return { status: 'unknown', chains: [], reason: '充提同步中' };
+      const b = sMap[buyId], s = sMap[sellId];
+      if (!b || !s) return { status: 'unknown', chains: [], reason: '充提未覆盖' };
+      if (b.status === 'unconfigured') return { status: 'unconfigured', chains: [], reason: `${vName(buyId)}待配Key` };
+      if (s.status === 'unconfigured') return { status: 'unconfigured', chains: [], reason: `${vName(sellId)}待配Key` };
+      if (b.status !== 'known' || s.status !== 'known') return { status: 'unknown', chains: [], reason: '充提目录暂缺' };
+      const bWd = (b.chains || []).filter(c => c.wd === true);
+      const sDep = (s.chains || []).filter(c => c.dep === true);
+      if (!bWd.length && !sDep.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}停提 & ${vName(sellId)}停充` };
+      if (!bWd.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}停提` };
+      if (!sDep.length) return { status: 'blocked', chains: [], reason: `${vName(sellId)}停充` };
+      const common = [], seen = new Set();
+      for (const bc of bWd) {
+        const bCh = String(bc.chain || '').toUpperCase(), bCt = String(bc.contract || '').toLowerCase();
+        for (const sc of sDep) {
+          const sCh = String(sc.chain || '').toUpperCase(), sCt = String(sc.contract || '').toLowerCase();
+          if (!bCh || bCh !== sCh) continue;
+          if (bCt && sCt && bCt !== sCt) continue;
+          if (!seen.has(bCh)) { seen.add(bCh); common.push({ chain: bCh, wdFee: bc.wdFee || '' }); }
+        }
+      }
+      if (common.length) return { status: 'open', chains: common, reason: '' };
+      return { status: 'blocked', chains: [], reason: '无共同充提链' };
+    }
+
+    function hasAnyDwBlock(sym, vids) {
+      const sMap = state.dwSummary?.[sym];
+      if (!sMap) return '';
+      const blocked = [];
+      for (const vid of vids) {
+        const info = sMap[vid];
+        if (!info || info.status !== 'known') continue;
+        const vName = state.venues.find(x => x.id === vid)?.name || vid;
+        if (info.anyWd === false) blocked.push(`${vName}停提`);
+        else if (info.anyDep === false) blocked.push(`${vName}停充`);
+      }
+      return blocked.join(' / ');
+    }
+
+    function getL2Overlay(sym, cat) {
+      const detail = state.l2Detail?.[`${sym}_${cat}`];
+      if (detail && detail.best_pair && (Date.now() - (detail._clientAt || 0)) < 45000) {
+        return { bp: detail.best_pair, source: 'detail', data: detail };
+      }
+      const cached = state.l2Cache?.[sym];
+      if (cached && cached.cat === cat && cached.best_pair) {
+        return { bp: cached.best_pair, source: 'cache', data: null };
+      }
+      return null;
+    }
+
+    function computeCoin(c, elapsedSec) {
+      const nowMs = state.tsUtcMs || Date.now();
+      const targetU = Number(state.feeProfile?.notional_u || 100000);
+      const execMode = state.feeProfile?.exec_mode || 'mt';
+      const isMaj = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP'].includes(c.sym);
+
+      if (state.cat === 'basis') {
+        const pMap = state.perp[c.sym] || {}, sMap = state.spot[c.sym] || {};
+        const basisMap = {};
+        let bestPos = null, bestRev = null;
+        let sumVol = 0, sumOi = 0, chgSum = 0, chgCnt = 0;
+        state.venues.forEach(v => {
+          if (!isVenueEnabledForPath(v.id)) return;
+          const pq = pMap[v.id], sq = sMap[v.id];
+          if (pq && !pq.assetMismatch && pq.last > 0) {
+            sumVol += pq.vol24hU || 0;
+            sumOi += pq.oiU || 0;
+            if (Number.isFinite(pq.chgPct)) { chgSum += pq.chgPct; chgCnt++; }
+          }
+          if (pq && sq && pq.last > 0 && sq.last > 0 && !pq.assetMismatch && !sq.assetMismatch) {
+            const pxRatio = Math.max(pq.last, sq.last) / Math.min(pq.last, sq.last);
+            if (pxRatio > 5.0) return;
+            if ((pq.quoteQuality || 'ok') !== 'ok' || (sq.quoteQuality || 'ok') !== 'ok') return;
+            const execOk = isQuoteExecEligible(pq, nowMs) && isQuoteExecEligible(sq, nowMs);
+            // Use real Bid1/Ask1 instead of Last-Last!
+            const posBps = (execOk && state.spreadMode === 'exec')
+              ? ((pq.bid - sq.ask) / sq.ask) * 10000
+              : ((pq.last - sq.last) / sq.last) * 10000;
+            const revBps = (execOk && state.spreadMode === 'exec')
+              ? ((sq.bid - pq.ask) / pq.ask) * 10000
+              : ((sq.last - pq.last) / pq.last) * 10000;
+            basisMap[v.id] = { posBps, revBps, bps: posBps >= 0 ? posBps : -revBps, perpPx: pq.bid || pq.last, spotPx: sq.ask || sq.last };
+            if (execOk && posBps > 0 && (!bestPos || posBps > bestPos.bps)) {
+              bestPos = { v, bps: posBps, pq, sq, execOk };
+            }
+            if (revBps > 0 && (!bestRev || revBps > bestRev.bps)) {
+              bestRev = { v, bps: revBps, pq, sq, execOk };
+            }
+          }
+        });
+        const pickPos = Boolean(bestPos && bestPos.bps >= 0);
+        const picked = pickPos ? bestPos : bestRev;
+        if (!picked) return null;
+        const { v: bestV, pq, sq, execOk } = picked;
+        const rawBps = pickPos ? picked.bps : -picked.bps;
+        const baseFee = calcBasisFeeBps(bestV.id);
+        const slipBuf = execMode === 'maker' ? 0 : (execMode === 'mt' ? (isMaj ? 1 : 3) : (isMaj ? 2 : 6));
+        const rtFee = baseFee + slipBuf;
+        const depU = pickPos
+          ? Math.min(pq.bidDepthU || 0, sq.askDepthU || 0)
+          : Math.min(pq.askDepthU || 0, sq.bidDepthU || 0);
+        const f8 = getFunding8hPct(pq);
+        // Signed carry for positive Cash-and-Carry (short perp receives positive funding!)
+        const pathFund24hPct = Number.isFinite(f8) ? (pickPos ? f8 * 3 : -f8 * 3) : null;
+        const isReverse = !pickPos;
+        const l2Ov = pickPos ? getL2Overlay(c.sym, 'basis') : null;
+        let isL2 = false, netBps = null, netProfitTargetU = null, l2FillU = null, l2Full = false;
+        if (pickPos && execOk && depU > 0) {
+          if (l2Ov && l2Ov.bp.venue === bestV.id && l2Ov.bp.direction === 'positive') {
+            isL2 = true;
+            netBps = l2Ov.bp.netBps;
+            netProfitTargetU = l2Ov.bp.netProfitU;
+            l2FillU = l2Ov.bp.minFillU;
+            l2Full = l2Ov.bp.fullFill;
+          } else {
+            netBps = rawBps - rtFee;
+            netProfitTargetU = targetU * (netBps / 10000);
+          }
+        }
+        const signalType = isReverse
+          ? 'anomaly'
+          : ((execOk && Number.isFinite(netBps) && Math.min(pq.vol24hU || 0, sq.vol24hU || 0) >= 500000) ? 'exec' : 'ref');
+        const signalLabel = isReverse
+          ? '🟠 负基差/反套(需借币)'
+          : (signalType === 'exec' ? '🟢 同所正套' : '参考(量偏薄)');
+        return {
+          c, isBasis: true, basisDir: pickPos ? 'positive' : 'reverse',
+          isReferenceOnly: isReverse || !execOk || depU <= 0,
+          signalType, signalLabel, anomalyReason: isReverse ? '永续贴水需借币做空现货，作妖币/情绪异动观察' : '',
+          dwResult: null, isL2, l2FillU, l2Full,
+          basisMap, qMap: pMap, excludedIds: new Set(),
+          chg: chgCnt ? chgSum / chgCnt : 0,
+          rawBps, feeBps: rtFee, gasU: 0, netBps,
+          netProfitTargetU, targetU,
+          buyV: pickPos ? { id: bestV.id, name: `${bestV.name}现货` } : { id: bestV.id, name: `${bestV.name}永续` },
+          sellV: pickPos ? { id: bestV.id, name: `${bestV.name}永续` } : { id: bestV.id, name: `${bestV.name}现货` },
+          execDepthU: depU, depthEst: Boolean(pq.depthEstimated || sq.depthEstimated),
+          pathFund24hPct, pathFund24hU: Number.isFinite(pathFund24hPct) ? targetU * (pathFund24hPct / 100) : null,
+          sumVol, sumOi, hold: state.holdSec[c.sym] || 2
+        };
+      }
+
+      const perpMap = state.perp[c.sym] || {};
+      const spotMap = state.spot[c.sym] || {};
+      const useSpotFallback = (state.cat === 'perp' && Object.keys(perpMap).length === 0 && Object.keys(spotMap).length > 0);
+      const isSpotCat = (state.cat === 'spot' || useSpotFallback);
+      const qMap = isSpotCat ? spotMap : perpMap;
+
+      const rawEntries = [];
+      state.venues.forEach(v => {
+        if (!isSpotCat && !v.hasOi) return;
+        if (isSpotCat && DEX_POOL_VENUES.has(v.id) && !state.visibleVenues.has(v.id)) return;
+        const q = qMap[v.id];
+        if (!q || !Number.isFinite(q.last) || q.last <= 0) return;
+        if (q.assetMismatch) return;
+        rawEntries.push({ v, q });
+      });
+      if (!rawEntries.length) return null;
+
+      const { keptIds, excludedIds } = filterConsistentRadarVenues(rawEntries, 1.80);
+      state.venues.forEach(v => {
+        const q = qMap[v.id];
+        if (q && q.assetMismatch) excludedIds.add(v.id);
+      });
+
+      const consistentEntries = rawEntries.filter(x => keptIds.has(x.v.id));
+      if (!consistentEntries.length) return null;
+
+      // Primary path selection uses user's enabled venues (fallback to all consistent if <2 enabled)
+      const enabledConsistent = consistentEntries.filter(x => isVenueEnabledForPath(x.v.id) && !(isSpotCat && DEX_POOL_VENUES.has(x.v.id)));
+      const pathPool = enabledConsistent.length >= 2 ? enabledConsistent : consistentEntries;
+
+      let sumVol = 0, sumOi = 0, chgSum = 0, chgCnt = 0;
+      let minLast = Infinity, minLastV = null, maxLast = -Infinity, maxLastV = null;
+      const execEntries = [];
+
+      consistentEntries.forEach(({ v, q }) => {
+        sumVol += q.vol24hU || 0;
+        sumOi += q.oiU || 0;
+        if (Number.isFinite(q.chgPct)) { chgSum += q.chgPct; chgCnt++; }
+      });
+
+      pathPool.forEach(({ v, q }) => {
+        const lastAdj = fxAdj(q.last, v.id, c.isStable);
+        if ((q.quoteQuality || 'ok') === 'ok') {
+          if (lastAdj < minLast) { minLast = lastAdj; minLastV = v; }
+          if (lastAdj > maxLast) { maxLast = lastAdj; maxLastV = v; }
+        }
+        if (isQuoteExecEligible(q, nowMs)) {
+          execEntries.push({ v, q, askAdj: fxAdj(q.ask, v.id, c.isStable), bidAdj: fxAdj(q.bid, v.id, c.isStable) });
+        }
+      });
+
+      if (!minLastV || !maxLastV) {
+        pathPool.forEach(({ v, q }) => {
+          const lastAdj = fxAdj(q.last, v.id, c.isStable);
+          if (lastAdj < minLast) { minLast = lastAdj; minLastV = v; }
+          if (lastAdj > maxLast) { maxLast = lastAdj; maxLastV = v; }
+        });
+      }
+
+      let buyV = null, sellV = null, buyPx = 0, sellPx = 0, isReferenceOnly = false;
+      if (state.spreadMode === 'exec' && execEntries.length >= 2) {
+        let bestExecRaw = -Infinity;
+        for (const bItem of execEntries) {
+          for (const sItem of execEntries) {
+            if (bItem.v.id === sItem.v.id) continue;
+            const tsA = bItem.q.sourceTradeMs, tsB = sItem.q.sourceTradeMs;
+            if (Number.isFinite(tsA) && tsA > 0 && Number.isFinite(tsB) && tsB > 0 && Math.abs(tsA - tsB) > 120_000) continue;
+            const candRaw = ((sItem.bidAdj - bItem.askAdj) / bItem.askAdj) * 10000;
+            if (candRaw > bestExecRaw) {
+              bestExecRaw = candRaw;
+              buyV = bItem.v; sellV = sItem.v;
+              buyPx = bItem.askAdj; sellPx = sItem.bidAdj;
+            }
+          }
+        }
+      }
+      if (!buyV || !sellV) {
+        isReferenceOnly = true;
+        buyV = minLastV; sellV = maxLastV;
+        buyPx = minLast; sellPx = maxLast;
+      }
+      if (!buyV || !sellV || !(buyPx > 0)) return null;
+
+      const buyQ = qMap[buyV.id] || {}, sellQ = qMap[sellV.id] || {};
+      let rawBps = ((sellPx - buyPx) / buyPx) * 10000;
+      const buyVolU = buyQ.vol24hU || 0, sellVolU = sellQ.vol24hU || 0;
+      const minLegVolU = Math.min(buyVolU, sellVolU);
+
+      let feeBps = 0, gasU = 0;
+      if (c.isStable) {
+        const sFeeMap = { binance: 1, mexc: 1, okx: 2, bybit: 2, bitget: 2, gate: 2, coinbase: 1.5 };
+        feeBps = (buyV.id === sellV.id) ? 0 : ((sFeeMap[buyV.id] || 2) + (sFeeMap[sellV.id] || 2));
+        gasU = (buyV.id === sellV.id) ? 0 : 1.0;
+      } else if (isSpotCat) {
+        const slip = execMode === 'maker' ? 0 : (execMode === 'mt' ? (isMaj ? 1 : 3) : (isMaj ? 2 : 6));
+        feeBps = (buyV.id === sellV.id) ? 0 : (calcSpotFeeBps(buyV.id, sellV.id, buyVolU, sellVolU) + slip);
+      } else {
+        const slip = execMode === 'maker' ? 0 : (execMode === 'mt' ? (isMaj ? 1 : 3) : (isMaj ? 2 : 6));
+        feeBps = (buyV.id === sellV.id) ? 0 : (calcPerpFeeBps(buyV.id, sellV.id, buyVolU, sellVolU) + slip);
+      }
+
+      const rawDepth = isReferenceOnly ? 0 : Math.min(buyQ.askDepthU || 0, sellQ.bidDepthU || 0);
+      if (!isReferenceOnly && rawDepth <= 0) isReferenceOnly = true;
+      const depthEst = Boolean(buyQ.depthEstimated || sellQ.depthEstimated);
+
+      // Overlay real L2 100k VWAP check if available!
+      const l2Ov = !isReferenceOnly ? getL2Overlay(c.sym, isSpotCat ? 'spot' : 'perp') : null;
+      let isL2 = false, netBps = null, netProfitTargetU = null, l2FillU = null, l2Full = false, l2ImpactStr = '';
+      if (!isReferenceOnly) {
+        if (l2Ov && l2Ov.bp.buyVenue === buyV.id && l2Ov.bp.sellVenue === sellV.id) {
+          isL2 = true;
+          rawBps = l2Ov.bp.grossBps;
+          feeBps = l2Ov.bp.feeBps;
+          netBps = l2Ov.bp.netBps;
+          netProfitTargetU = l2Ov.bp.netProfitU - gasU;
+          l2FillU = l2Ov.bp.minFillU;
+          l2Full = l2Ov.bp.fullFill;
+          l2ImpactStr = `买冲击 ${l2Ov.bp.buyImpactBps}bp / 卖冲击 ${l2Ov.bp.sellImpactBps}bp`;
+        } else {
+          netBps = rawBps - feeBps;
+          netProfitTargetU = targetU * (netBps / 10000) - gasU;
+        }
+      }
+
+      // Path-specific signed 24h net funding (Sell perp collects positive funding, Buy perp pays positive funding)
+      let pathFund24hPct = null, pathFund24hU = null;
+      if (!isSpotCat && buyV.hasOi && sellV.hasOi) {
+        const fBuy8 = getFunding8hPct(buyQ);
+        const fSell8 = getFunding8hPct(sellQ);
+        if (Number.isFinite(fBuy8) && Number.isFinite(fSell8)) {
+          pathFund24hPct = (fSell8 - fBuy8) * 3.0;
+          pathFund24hU = targetU * (pathFund24hPct / 100.0);
+        }
+      }
+
+      // Mode C: Deposit/Withdraw check + Squeeze/Anomaly classification
+      let dwResult = null, signalType = 'ref', signalLabel = '参考', anomalyReason = '';
+      if (isSpotCat && !isReferenceOnly) {
+        dwResult = evalDwTransfer(c.sym, buyV.id, sellV.id);
+        if (dwResult.status === 'blocked') {
+          signalType = 'anomaly';
+          signalLabel = `🔴 ${dwResult.reason}`;
+          anomalyReason = `现货通道阻断(${dwResult.reason})，属不可搬死砖 → 强妖币/控盘异动信号`;
+          netBps = null;
+          netProfitTargetU = null;
+        } else if (dwResult.status === 'open') {
+          const chTxt = dwResult.chains.slice(0, 2).map(x => x.chain).join('/');
+          signalType = minLegVolU >= 500000 ? 'exec' : 'ref';
+          signalLabel = `🟢 充提通 (${chTxt})`;
+        } else if (dwResult.status === 'unconfigured') {
+          signalType = minLegVolU >= 500000 ? 'exec' : 'ref';
+          signalLabel = `🟡 ${dwResult.reason}`;
+        } else {
+          signalType = 'ref';
+          signalLabel = '🟡 充提待核';
+        }
+      } else if (!isSpotCat && !isReferenceOnly) {
+        const dwBlk = hasAnyDwBlock(c.sym, [buyV.id, sellV.id]);
+        const idxDevBuy = (buyQ.indexPx > 0) ? Math.abs(buyQ.last - buyQ.indexPx) / buyQ.indexPx * 100 : 0;
+        const idxDevSell = (sellQ.indexPx > 0) ? Math.abs(sellQ.last - sellQ.indexPx) / sellQ.indexPx * 100 : 0;
+        const maxIdxDev = Math.max(idxDevBuy, idxDevSell);
+        if (dwBlk) {
+          signalType = 'anomaly';
+          signalLabel = `⚡ 逼空信号 (${dwBlk})`;
+          anomalyReason = `对应交易所现货${dwBlk}，跨所价差可能持续扩大而非收敛，谨防逼空`;
+        } else if (maxIdxDev >= 1.5 || (rawBps >= 150 && minLegVolU < 1000000)) {
+          signalType = 'anomaly';
+          signalLabel = maxIdxDev >= 1.5 ? `⚡ 指数偏离 ${maxIdxDev.toFixed(1)}%` : '⚡ 薄盘大价差';
+          anomalyReason = '价格显著偏离指数或深度极薄，建议跳转 OI 看板排查逼空';
+        } else if (minLegVolU >= 1000000) {
+          signalType = 'exec';
+          signalLabel = isL2 ? (l2Full ? '🟢 L2满额可做' : '🟡 L2深度不足') : '🟢 可做(待L2验)';
+        } else {
+          signalType = 'ref';
+          signalLabel = '量偏薄(<100万U)';
+        }
+      }
+
+      const pathKey = `${buyV.id}->${sellV.id}`;
+      if (elapsedSec > 0) {
+        if (state.bestPathKey[c.sym] === pathKey) state.holdSec[c.sym] = (state.holdSec[c.sym] || 0) + elapsedSec;
+        else { state.bestPathKey[c.sym] = pathKey; state.holdSec[c.sym] = elapsedSec; }
+      }
+      return {
+        c, isBasis: false, basisDir: null, isReferenceOnly, useSpotFallback,
+        signalType, signalLabel, anomalyReason, dwResult,
+        isL2, l2FillU, l2Full, l2ImpactStr,
+        qMap, excludedIds,
+        chg: chgCnt ? (chgSum / chgCnt) : 0,
+        buyV, sellV, buyPx, sellPx, rawBps, feeBps, gasU, netBps,
+        netProfitTargetU, targetU,
+        execDepthU: rawDepth, depthEst, minLegVolU,
+        pathFund24hPct, pathFund24hU,
+        sumVol, sumOi, hold: state.holdSec[c.sym] || 2
+      };
+    }
+
+    function renderL2Strip(sym, cat, dec) {
+      const key = `${sym}_${cat}`;
+      const loading = Boolean(state.l2Loading[key]);
+      const detail = state.l2Detail[key];
+      const oiHref = `${SUBPATH_PREFIX}/#coin=${encodeURIComponent(sym)}`;
+      const tgtK = Math.round((state.feeProfile?.notional_u || 100000) / 1000);
+      const header = `<div class="row-between" style="flex-wrap:wrap;gap:6px;">
+        <span style="font-size:12px;font-weight:700;color:#7dd3fc;">
+          📐 ${esc(sym)} 实时 L2 盘口穿透（目标单笔 ${tgtK}k U · 前50档加权均价 VWAP）
+        </span>
+        <div class="flex-wrap" style="gap:6px;">
+          <button type="button" class="pill-btn-xs" data-refresh-l2="${esc(sym)}">${loading ? '⏳ 拉取中...' : '🔄 刷新 L2 深度'}</button>
+          <a class="oi-jump-link" href="${oiHref}">🔥 查看 ${esc(sym)} 妖币 OI / 充提详情 ↗</a>
+          <button type="button" class="btn btn-sm active" data-jump-t2="${esc(sym)}">分所成交/OI (表二) →</button>
+        </div>
+      </div>`;
+
+      if (loading && !detail) {
+        return `<div class="l2-strip">${header}<div class="c-muted" style="margin-top:8px;font-size:12px;">正在并发拉取 7 大主力所前 50 档真实挂单，计算吃满 ${tgtK}k U 的真实冲击滑点...</div></div>`;
+      }
+      if (!detail) {
+        return `<div class="l2-strip">${header}<div class="c-muted" style="margin-top:8px;font-size:12px;">点击「刷新 L2 深度」实时拉取 7 所 50 档盘口穿透测算。</div></div>`;
+      }
+      const bookMap = cat === 'spot' ? (detail.spot || {}) : (detail.perp || {});
+      const cards = PRIMARY_VENUE_IDS.map(vid => {
+        const d = bookMap[vid];
+        if (!d) return '';
+        const vName = state.venues.find(x => x.id === vid)?.name || vid;
+        if (!d.ok) {
+          return `<div class="l2-card" style="opacity:0.55;"><div class="row-between"><strong>${esc(vName)}</strong><span class="c-muted">${esc(d.error || '无盘口')}</span></div></div>`;
+        }
+        const b = d.buy || {}, s = d.sell || {};
+        const fullTag = (b.fullFill && s.fullFill)
+          ? '<span class="c-up" style="font-weight:700;">100%满额</span>'
+          : `<span class="c-warn" style="font-weight:700;">可吃 ${fmtU(Math.min(b.filledU || 0, s.filledU || 0))}</span>`;
+        return `<div class="l2-card">
+          <div class="row-between"><strong>${esc(vName)}</strong>${fullTag}</div>
+          <div class="row-between mono" style="margin-top:4px;"><span class="c-muted">买${tgtK}k均价:</span><span>${fmtPx(b.vwapPx, dec)} <small class="c-warn">(+${(b.impactBps ?? 0).toFixed(1)}bp)</small></span></div>
+          <div class="row-between mono"><span class="c-muted">卖${tgtK}k均价:</span><span>${fmtPx(s.vwapPx, dec)} <small class="c-warn">(-${(s.impactBps ?? 0).toFixed(1)}bp)</small></span></div>
+          <div class="row-between mono"><span class="c-muted">±0.5%厚度:</span><span>${fmtU(b.depth50bpsU)} / ${fmtU(s.depth50bpsU)}</span></div>
+        </div>`;
+      }).filter(Boolean).join('');
+
+      const bp = detail.best_pair;
+      const summaryLine = bp
+        ? `<div class="mono" style="margin-top:6px;font-size:11.5px;color:#cbd5e1;">
+            L2 最优实测: <b>${esc(bp.buyVenue || bp.venue || '')} → ${esc(bp.sellVenue || bp.venue || '')}</b>
+            · 毛差 <b>${bp.grossBps >= 0 ? '+' : ''}${bp.grossBps}bp</b>
+            · VIP费率 -${bp.feeBps}bp
+            · <b class="${bp.netBps > 0 ? 'c-up' : 'c-down'}">净 ${bp.netBps >= 0 ? '+' : ''}${bp.netBps}bp (${bp.netProfitU >= 0 ? '+$' : '-$'}${Math.abs(bp.netProfitU).toFixed(0)})</b>
+            · 实测可吃 ${fmtU(bp.minFillU)} ${bp.fullFill ? '(满额)' : '(深度不足)'}
+          </div>`
+        : '';
+
+      return `<div class="l2-strip">${header}${summaryLine}<div class="l2-grid">${cards || '<span class="c-muted">暂无可用 L2 深度</span>'}</div></div>`;
+    }
+
+    function renderTable1(elapsedSec = 0) {
+      const visVenues = state.venues.filter(v => state.visibleVenues.has(v.id));
+      const qStr = (document.getElementById('t1-search').value || '').trim().toUpperCase();
+      const minBps = Number(document.getElementById('min-bps').value || -9999);
+      const wlSet = new Set(state.watchlist);
+      const tgtK = Math.round((state.feeProfile?.notional_u || 100000) / 1000);
+      const modeLbl = state.feeProfile?.exec_mode === 'taker' ? '双T' : (state.feeProfile?.exec_mode === 'maker' ? '双M' : 'M+T');
+
+      let th = `<tr>
+        <th scope="col">★ 币种 (点行穿透${tgtK}k L2)</th>
+        <th scope="col" class="num">24h涨跌</th>`;
+      visVenues.forEach(v => { th += `<th scope="col" class="num">${esc(v.name)}${USDC_QUOTE_VENUES.has(v.id) ? '<small class="c-muted">*</small>' : ''}</th>`; });
+      th += `
+        <th scope="col" class="num">${state.cat === 'basis' ? '期现基差 ↓' : '可吃毛差 ↓'}</th>
+        <th scope="col">最优路径 (${state.cat === 'spot' ? '买现货 → 卖现货' : (state.cat === 'basis' ? '正套 / 负基差' : '多低价 → 空高价')})</th>
+        <th scope="col" class="num">VIP扣费净利 (${tgtK}kU·${modeLbl})</th>
+        <th scope="col">方式C状态 / 充提</th>
+        <th scope="col" class="num">本路径24h净费率</th>
+        <th scope="col" class="num">盘口厚度 / 24h量</th>
+      </tr>`;
+      document.getElementById('t1-head').innerHTML = th;
+
+      const allComputed = state.coins.map(c => computeCoin(c, elapsedSec))
+        .filter(r => r && Math.abs(r.rawBps) >= (minBps > -9000 ? minBps : -99999) && (minBps <= -9000 || r.rawBps >= minBps || (r.signalType === 'anomaly' && Math.abs(r.rawBps) >= minBps)));
+      const hasCoinMatch = qStr ? allComputed.some(r => r.c.sym.includes(qStr)) : false;
+      const rows = allComputed
+        .filter(r => {
+          if (state.signalFilter === 'exec' && r.signalType !== 'exec') return false;
+          if (state.signalFilter === 'anomaly' && r.signalType !== 'anomaly') return false;
+          if (!qStr) return true;
+          if (hasCoinMatch) return r.c.sym.includes(qStr);
+          const buyName = (r.buyV?.name || '').toUpperCase();
+          const sellName = (r.sellV?.name || '').toUpperCase();
+          return buyName.includes(qStr) || sellName.includes(qStr);
+        })
+        .sort((a, b) => {
+          const prio = x => x.signalType === 'exec' ? 0 : (x.signalType === 'anomaly' ? 1 : 2);
+          if (prio(a) !== prio(b)) return prio(a) - prio(b);
+          const aScore = Number.isFinite(a.netBps) ? a.netBps : Math.abs(a.rawBps) - 1000;
+          const bScore = Number.isFinite(b.netBps) ? b.netBps : Math.abs(b.rawBps) - 1000;
+          return bScore - aScore;
+        });
+
+      updateTabBadge('t1', rows.length);
+      const pageRows = paginateItems('t1', rows);
+
+      const colSpan = 8 + visVenues.length;
+      if (!pageRows.length) {
+        document.getElementById('t1-body').innerHTML = `<tr><td colspan="${colSpan}" class="c-muted" style="padding:18px;">当前筛选下暂无命中标的 — 可切回「全部」分层、放宽价差过滤或用右上角搜索框按需加载全市场币种。</td></tr>`;
+        return;
+      }
+
+      document.getElementById('t1-body').innerHTML = pageRows.map(r => {
+        const isExp = state.expandedSym === r.c.sym;
+        const starred = wlSet.has(r.c.sym);
+        const chgCls = r.chg >= 0 ? 'c-up' : 'c-down';
+        const spCls = r.isReferenceOnly ? 'c-muted' : (r.rawBps >= 10 ? 'c-up' : (r.rawBps >= 0 ? 'c-warn' : 'c-down'));
+        const hasNet = Number.isFinite(r.netBps);
+        const netCls = (hasNet && r.netBps > 0) ? 'c-up' : 'c-muted';
+        const b1000 = r.c.mult1000 ? `<span class="tag-1000">1000x</span>` : '';
+        const bSpot = r.c.isStable ? `<span class="tag-1000" style="color:#38bdf8;border-color:rgba(56,189,248,0.4);">稳定币</span>` : '';
+        const safeSym = esc(r.c.sym);
+        const oiHref = `${SUBPATH_PREFIX}/#coin=${encodeURIComponent(r.c.sym)}`;
+
+        let tr = `<tr data-row-sym="${safeSym}" class="${isExp ? 'expanded-row' : ''}" style="cursor:pointer;">
+          <th scope="row">
+            <button type="button" class="btn-star ${starred ? 'starred' : ''}" data-star-sym="${safeSym}" aria-label="${starred ? '移出观察池' : '加入观察池'}">${starred ? '★' : '☆'}</button>
+            <span class="c-muted" aria-hidden="true" style="display:inline-block;width:12px;">${isExp ? '▾' : '▸'}</span>
+            <span>${safeSym}</span><span class="c-muted" style="font-weight:400;">/USDT</span>${b1000}${bSpot}
+          </th>
+          <td class="num ${chgCls}" data-label="24h涨跌">${r.chg >= 0 ? '+' : ''}${r.chg.toFixed(2)}%</td>`;
+
+        visVenues.forEach(v => {
+          const safeVName = esc(v.name);
+          if (r.isBasis) {
+            const bm = r.basisMap[v.id];
+            const txt = bm ? `${bm.bps >= 0 ? '+' : ''}${bm.bps.toFixed(1)} bp` : '—';
+            tr += `<td class="num ${bm ? (bm.bps > 0 ? 'c-up' : 'c-down') : 'c-muted'}" data-label="${safeVName}">${txt}</td>`;
+          } else {
+            const q = r.qMap[v.id];
+            if (!q || !q.last) {
+              tr += `<td class="num c-muted" data-label="${safeVName}">—</td>`;
+            } else if (r.excludedIds && r.excludedIds.has(v.id)) {
+              tr += `<td class="num c-muted" data-label="${safeVName}" title="价格/标的与主聚类不一致，已隔离"><span style="opacity:0.45;text-decoration:line-through;">${fmtPx(q.last, r.c.dec)}</span></td>`;
+            } else {
+              const rawPx = (state.spreadMode === 'exec' && !r.isReferenceOnly)
+                ? (v.id === r.buyV.id ? q.ask : (v.id === r.sellV.id ? q.bid : q.last))
+                : q.last;
+              const adjPx = fxAdj(rawPx, v.id, r.c.isStable);
+              const cls = r.isReferenceOnly ? '' : (v.id === r.buyV.id ? 'best-buy' : (v.id === r.sellV.id ? 'best-sell' : ''));
+              const fCls = state.flashes[`${r.c.sym}_${v.id}`] || '';
+              tr += `<td class="num ${fCls}" data-label="${safeVName}"><span class="${cls}">${fmtPx(adjPx, r.c.dec)}</span></td>`;
+            }
+          }
+        });
+
+        const l2Tag = r.isL2 ? `<span class="badge-l2" title="${esc(r.l2ImpactStr || '已穿透L2 50档深度')}">L2实测</span>` : '';
+        const netCellHtml = hasNet
+          ? `<b>${r.netBps >= 0 ? '+' : ''}${r.netBps.toFixed(1)} bp</b>${l2Tag}
+            <div class="mono ${(r.netProfitTargetU || 0) > 0 ? 'c-up' : 'c-muted'}" style="font-size:11px;font-weight:700;">${(r.netProfitTargetU || 0) >= 0 ? '+$' : '-$'}${Math.abs(r.netProfitTargetU || 0).toFixed(0)}</div>`
+          : `<span class="c-muted">${r.signalType === 'anomaly' ? '不可直接套利' : '仅参考'}</span>`;
+        const netTitle = hasNet
+          ? `VIP手续费+缓冲 -${(r.feeBps || 0).toFixed(1)} bps · 按单笔 ${tgtK}k U (${modeLbl}) 测算净利${r.l2ImpactStr ? ' · ' + r.l2ImpactStr : ''}`
+          : (r.anomalyReason || '缺少双边有效实盘口或充提阻断');
+
+        const statusBadgeCls = r.signalType === 'exec' ? 'badge-exec' : (r.dwResult?.status === 'blocked' ? 'badge-blk' : (r.signalType === 'anomaly' ? 'badge-anom' : 'tag-chip c-muted'));
+        const oiBtn = r.signalType === 'anomaly'
+          ? ` <a class="oi-jump-link" href="${oiHref}">OI↗</a>`
+          : '';
+
+        let fundCell = '<span class="c-muted">—</span>';
+        if (Number.isFinite(r.pathFund24hPct)) {
+          const fCls = r.pathFund24hPct >= 0 ? 'c-up' : 'c-down';
+          const uStr = Number.isFinite(r.pathFund24hU) ? `${r.pathFund24hU >= 0 ? '+$' : '-$'}${Math.abs(r.pathFund24hU).toFixed(0)}/日` : '';
+          fundCell = `<span class="${fCls}" style="font-weight:700;">${r.pathFund24hPct >= 0 ? '+' : ''}${r.pathFund24hPct.toFixed(3)}%</span><div class="mono c-muted" style="font-size:11px;">${uStr}</div>`;
+        }
+
+        const depText = r.isL2
+          ? `<span class="${r.l2Full ? 'c-up' : 'c-warn'}">${fmtU(r.l2FillU)}</span>`
+          : (r.isReferenceOnly ? '—' : `${fmtU(r.execDepthU)}${r.depthEst ? '<small class="c-muted">(估)</small>' : ''}`);
+
+        tr += `
+          <td class="num ${spCls}" style="font-weight:700;" data-label="可吃毛差">${r.rawBps >= 0 ? '+' : ''}${r.rawBps.toFixed(1)} bp</td>
+          <td data-label="最优路径">
+            <span class="tag-chip c-up">买 ${esc(r.buyV.name)}</span>
+            <span class="c-muted" aria-hidden="true">→</span>
+            <span class="tag-chip c-warn">卖 ${esc(r.sellV.name)}</span>
+          </td>
+          <td class="num ${netCls}" data-label="VIP净利" title="${esc(netTitle)}">${netCellHtml}</td>
+          <td data-label="状态/充提" title="${esc(r.anomalyReason || r.signalLabel)}"><span class="${statusBadgeCls}">${esc(r.signalLabel)}</span>${oiBtn}</td>
+          <td class="num" data-label="本路径24h费率">${fundCell}</td>
+          <td class="num c-muted" data-label="厚度/24h量">${depText}<div style="font-size:11px;">${fmtU(r.sumVol)}</div></td>
+        </tr>`;
+
+        if (isExp) {
+          const l2StripHtml = renderL2Strip(r.c.sym, state.cat, r.c.dec);
+          const cards = state.venues.filter(v => PRIMARY_VENUE_IDS.includes(v.id) || state.visibleVenues.has(v.id)).map(v => {
+            const q = r.qMap?.[v.id];
+            if (!q || !q.last) {
+              return `<div class="detail-card" style="opacity:0.5;">
+                <div class="row-between"><strong>${esc(v.name)}</strong><span class="c-muted">${esc(v.kind)}</span></div>
+                <div class="c-muted" style="margin-top:8px;">本市场暂无该交易对</div>
+              </div>`;
+            }
+            const isExcl = Boolean((r.excludedIds && r.excludedIds.has(v.id)) || q.assetMismatch);
+            const isBadQual = q.quoteQuality && q.quoteQuality !== 'ok';
+            const noRealBbo = q.hasRealBbo === false;
+            const isB = !r.isReferenceOnly && !isExcl && v.id === r.buyV.id;
+            const isS = !r.isReferenceOnly && !isExcl && v.id === r.sellV.id;
+            const bdr = isB ? 'buy-bdr' : (isS ? 'sell-bdr' : '');
+            const tag = isExcl
+              ? '<span class="c-down" style="font-weight:700;">异物/单位已隔离</span>'
+              : (isBadQual
+                ? `<span class="c-warn" style="font-weight:700;">${esc(q.quoteQualityReason || q.quoteQuality)}</span>`
+                : (noRealBbo
+                  ? '<span class="c-muted" style="font-weight:600;">非实盘口(仅参考)</span>'
+                  : (isB ? '<span class="c-up" style="font-weight:700;">买入腿</span>'
+                    : (isS ? '<span class="c-warn" style="font-weight:700;">卖出腿</span>' : `<span class="c-muted">${esc(v.kind)}</span>`))));
+            const dwV = state.dwSummary?.[r.c.sym]?.[v.id];
+            const dwTxt = dwV
+              ? (dwV.status === 'known'
+                ? `${dwV.anyDep ? '充开' : '充关'} / ${dwV.anyWd ? '提开' : '提关'}`
+                : (dwV.status === 'unconfigured' ? '待配Key' : '—'))
+              : (PERP_ONLY_VENUES.has(v.id) ? '链上永续' : '—');
+            return `<div class="detail-card ${bdr}" style="${isExcl || isBadQual ? 'opacity:0.65;' : ''}">
+              <div class="row-between"><strong>${esc(v.name)}</strong>${tag}</div>
+              <div class="mono c-muted" style="font-size:11px;margin:3px 0;">原代码: ${esc(q.code)}${USDC_QUOTE_VENUES.has(v.id) ? ' (已折USDT)' : ''}</div>
+              <div class="row-between mono"><span>买一/卖一:</span><span>${fmtPx(fxAdj(q.bid, v.id, r.c.isStable), r.c.dec)} / ${fmtPx(fxAdj(q.ask, v.id, r.c.isStable), r.c.dec)}</span></div>
+              <div class="row-between mono"><span>本所24h量/OI:</span><span>${fmtU(q.vol24hU)} / ${fmtU(q.oiU)}</span></div>
+              <div class="row-between mono"><span>8h折算费率:</span><span>${(() => {
+                if (!v.hasOi) return '现货基准';
+                const f8 = getFunding8hPct(q);
+                if (!Number.isFinite(f8)) return Number.isFinite(q.fundingPct) ? '周期未知' : '—';
+                const ivTag = Number.isFinite(q.fundingIntervalH) && q.fundingIntervalH > 0 && Math.abs(q.fundingIntervalH - 8) > 0.1 ? ` (${q.fundingIntervalH}h)` : '';
+                return (f8 >= 0 ? '+' : '') + f8.toFixed(4) + '%' + ivTag;
+              })()}</span></div>
+              <div class="row-between mono"><span>充提状态:</span><span>${esc(dwTxt)}</span></div>
+            </div>`;
+          }).join('');
+          tr += `<tr>
+            <td colspan="${colSpan}" style="background:#0d1526;padding:13px 15px;white-space:normal;">
+              ${l2StripHtml}
+              <div class="detail-grid">${cards}</div>
+            </td>
+          </tr>`;
+        }
+        return tr;
+      }).join('');
+    }
+
+    function renderTable2() {
+      document.getElementById('exch-summary-cards').innerHTML = state.venues.slice(0, 6).map(v => {
+        const tot = state.venueTotals[v.id] || { vol24hU: 0, oiU: 0, pairs: 0 };
+        const on = (tot.vol24hU || 0) > 0;
+        return `<div class="exch-card">
+          <div class="row-between">
+            <strong>${v.name}</strong>
+            <span class="${on ? 'c-up' : 'c-muted'}" style="font-size:11px;">● ${on ? '实时在线' : '连接中'}</span>
+          </div>
+          <div class="mono c-muted" style="font-size:11.5px;margin-top:4px;">
+            全站24h量 <b style="color:var(--fg);">${fmtU(tot.vol24hU)}</b> · 总OI <b style="color:var(--fg);">${fmtU(tot.oiU)}</b>
+          </div>
+          <div class="mono c-muted" style="font-size:11px;margin-top:2px;">
+            在线 ${tot.pairs || '—'} 对 · Taker ${v.feeBps} bps
+          </div>
+        </div>`;
+      }).join('');
+
+      const syncOnly = document.getElementById('sync-selected-coin').checked;
+      const sortKey = document.getElementById('t2-sort').value;
+      const qStr = (document.getElementById('t2-search').value || '').trim().toUpperCase();
+      const dict = state.cat === 'spot' ? state.spot : state.perp;
+
+      const flat = [];
+      state.coins.forEach(c => {
+        if (syncOnly && state.focusSym && c.sym !== state.focusSym) return;
+        const cQuotes = (Object.keys(dict[c.sym] || {}).length ? dict[c.sym] : state.spot[c.sym]) || {};
+        let totOi = 0;
+        state.venues.forEach(v => { totOi += cQuotes[v.id]?.oiU || 0; });
+
+        state.venues.forEach(v => {
+          if (state.t2VenueFilter !== 'ALL' && v.id !== state.t2VenueFilter) return;
+          const q = cQuotes[v.id];
+          if (!q || !q.last || q.last <= 0) return;
+          if (qStr) {
+            const hay = `${c.sym} ${v.name} ${v.id} ${v.kind} ${q.code || ''}`.toUpperCase();
+            if (!hay.includes(qStr)) return;
+          }
+          const oiPct = totOi > 0 && q.oiU > 0 ? (q.oiU / totOi * 100) : 0;
+          const turnover = q.oiU > 0 ? (q.vol24hU / q.oiU) : 0;
+          flat.push({ c, v, q, oiPct, turnover });
+        });
+      });
+
+      flat.sort((a, b) => {
+        if (sortKey === 'vol') return (b.q.vol24hU || 0) - (a.q.vol24hU || 0);
+        if (sortKey === 'turnover') return b.turnover - a.turnover;
+        return (b.q.oiU || 0) - (a.q.oiU || 0) || (b.q.vol24hU || 0) - (a.q.vol24hU || 0);
+      });
+
+      updateTabBadge('t2', flat.length);
+      const pageRows = paginateItems('t2', flat);
+
+      if (!pageRows.length) {
+        document.getElementById('t2-body').innerHTML = `<tr><td colspan="12" class="c-muted" style="padding:18px;">暂无匹配行情记录 — 请调整搜索关键词、交易所筛选或取消勾选「仅看焦点币」</td></tr>`;
+        return;
+      }
+
+      document.getElementById('t2-body').innerHTML = pageRows.map(({ c, v, q, oiPct, turnover }) => {
+        const is1000 = q.code.startsWith('1000') || (q.code.startsWith('k') && q.code[1] === q.code[1].toUpperCase());
+        const mult = is1000 ? 1000 : 1;
+        const rawDec = is1000 ? Math.max(4, c.dec - 3) : c.dec;
+        return `<tr>
+          <th scope="row">${v.name}</th>
+          <td class="mono" style="font-weight:700;" data-label="币种">${c.sym}</td>
+          <td class="c-muted" data-label="类型">${v.kind}</td>
+          <td class="mono" style="font-weight:600;" data-label="本所原始代码">${q.code}</td>
+          <td class="num" data-label="本所原始买一/卖一">${fmtPx(q.bid * mult, rawDec)} / ${fmtPx(q.ask * mult, rawDec)}</td>
+          <td class="num c-accent" style="font-weight:600;" data-label="折算单币价">${fmtPx(q.last, c.dec)}</td>
+          <td class="num" style="font-weight:600;" data-label="本所24h成交额">${fmtU(q.vol24hU)}</td>
+          <td class="num" style="font-weight:600;" data-label="本所持仓OI">${fmtU(q.oiU)}</td>
+          <td class="num" data-label="OI全网占比">${oiPct > 0 ? oiPct.toFixed(1) + '%' : '—'}</td>
+          <td class="num c-muted" data-label="量/仓换手率">${turnover > 0 ? turnover.toFixed(2) + 'x' : '—'}</td>
+          <td class="num ${(() => {
+            const f8 = getFunding8hPct(q);
+            return Number.isFinite(f8) ? (f8 >= 0 ? 'c-up' : 'c-down') : 'c-muted';
+          })()}" data-label="8h折算费率">${(() => {
+            if (!v.hasOi) return '—';
+            const f8 = getFunding8hPct(q);
+            if (!Number.isFinite(f8)) return Number.isFinite(q.fundingPct) ? '周期未知' : '—';
+            const ivTag = Number.isFinite(q.fundingIntervalH) && q.fundingIntervalH > 0 && Math.abs(q.fundingIntervalH - 8) > 0.1 ? ` <small class="c-muted">(${q.fundingIntervalH}h折)</small>` : '';
+            return (f8 >= 0 ? '+' : '') + f8.toFixed(4) + '%' + ivTag;
+          })()}</td>
+          <td class="num c-muted" data-label="一档厚度">${fmtU(q.bidDepthU)} / ${fmtU(q.askDepthU)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    // -----------------------------------------------------------------------
+    // Table 3: Custom Watchlist Summary Table
+    // -----------------------------------------------------------------------
+    function renderTable3() {
+      const allRows = state.dossierRows || [];
+      const qStr = (document.getElementById('t3-search').value || '').trim().toUpperCase();
+      const rows = qStr ? allRows.filter(r => {
+        const tags = `${(r.lake_1d_venues || []).length ? '日K' : ''} ${(r.lake_1m_venues || []).length ? '分K' : ''} ${(r.crash_l2_venues || []).length ? 'L2' : ''}`;
+        const hay = `${r.sym} #${r.rank || ''} ${tags}`.toUpperCase();
+        return hay.includes(qStr);
+      }) : allRows;
+
+      updateTabBadge('t3', rows.length);
+      const pageRows = paginateItems('t3', rows);
+
+      if (!pageRows.length) {
+        const emptyMsg = allRows.length
+          ? `未找到匹配 "${qStr}" 的观察池币种 — 请清空搜索词或通过顶部搜索框加入新币种`
+          : '观察池为空 — 请在顶部搜索框或点击表一币种左侧 ☆ 加入观察池';
+        document.getElementById('t3-body').innerHTML = `<tr><td colspan="10" class="c-muted" style="padding:18px;">${emptyMsg}</td></tr>`;
+        return;
+      }
+
+      document.getElementById('t3-body').innerHTML = pageRows.map(r => {
+        const focused = state.focusSym === r.sym;
+        const rkTxt = r.rank ? `<span class="tag-chip c-muted" style="margin-left:5px;">#${r.rank}</span>` : '';
+        const pos = Number.isFinite(r.pos_52w_pct) ? Math.max(0, Math.min(100, r.pos_52w_pct)) : 0;
+        const athTxt = r.ath_drawdown_pct !== null && r.ath_drawdown_pct !== undefined
+          ? `<span class="c-down">${r.ath_drawdown_pct.toFixed(1)}%</span>` : '<span class="c-muted">—</span>';
+        const posBar = r.pos_52w_pct !== null && r.pos_52w_pct !== undefined
+          ? `<span class="meter-track" style="margin-left:6px;"><span class="meter-fill" style="width:${pos}%;"></span></span> <span class="c-muted">${pos.toFixed(0)}%</span>`
+          : '';
+        const spCls = r.exec_spread_bps >= 5 ? 'c-up' : (r.exec_spread_bps >= 0 ? 'c-warn' : 'c-muted');
+        const rvolTxt = r.rvol_ratio ? `<span class="${r.rvol_ratio >= 1.5 ? 'c-warn' : 'c-muted'}">(${r.rvol_ratio.toFixed(2)}x)</span>` : '';
+        const lsTxt = r.top_ls_pos_ratio
+          ? `<span>${r.top_ls_pos_ratio.toFixed(2)}</span> / <span class="${r.global_ls_acct_ratio > 2.2 ? 'c-warn' : 'c-muted'}">${(r.global_ls_acct_ratio || 0).toFixed(2)}</span>`
+          : '<span class="c-muted">—</span>';
+        const crashTxt = Number.isFinite(r.crash_1011_max_dd_pct)
+          ? `<span class="c-down">${r.crash_1011_max_dd_pct.toFixed(1)}%</span>` : '<span class="c-muted">—</span>';
+        const rvTxt = Number.isFinite(r.rv_30d_pct) ? `${r.rv_30d_pct.toFixed(0)}%` : '—';
+        const lakeCnt = (r.lake_1d_venues || []).length;
+        const l2Cnt = (r.crash_l2_venues || []).length;
+
+        return `<tr data-focus-watch="${r.sym}" class="${focused ? 'focused-watch-row' : ''}" style="cursor:pointer;">
+          <th scope="row">
+            <span class="c-accent" aria-hidden="true">${focused ? '● ' : ''}</span>
+            <span>${r.sym}</span>${rkTxt}
+          </th>
+          <td class="num c-accent" style="font-weight:700;" data-label="公允现价">${fmtPx(r.fair_price, r.dec)}</td>
+          <td class="num" data-label="24h/7d/30d">${fmtPct(r.chg_24h_pct, 1)} / ${fmtPct(r.ret_7d_pct, 1)} / ${fmtPct(r.ret_30d_pct, 1)}</td>
+          <td class="num" data-label="ATH回撤/52W分位">${athTxt}${posBar}</td>
+          <td class="num ${spCls}" data-label="跨所套利">
+            <b>${r.exec_spread_bps >= 0 ? '+' : ''}${(r.exec_spread_bps || 0).toFixed(1)} bps</b>
+            <span class="${(r.net_profit_10k_u || 0) > 0 ? 'c-up' : 'c-muted'}">(净${(r.net_spread_bps || 0) >= 0 ? '+' : ''}${(r.net_spread_bps || 0).toFixed(1)}bp · ${(r.net_profit_10k_u || 0) >= 0 ? '+$' : '-$'}${Math.abs(r.net_profit_10k_u || 0).toFixed(1)}/万U)</span>
+          </td>
+          <td class="num" data-label="量/OI/RVOL">${fmtU(r.total_vol_24h_u)} / ${fmtU(r.total_oi_u)} ${rvolTxt}</td>
+          <td class="num" data-label="大户/散户多空比">${lsTxt}</td>
+          <td class="num" data-label="30D波幅/10.11插针">${rvTxt} / ${crashTxt}</td>
+          <td data-label="数据湖覆盖">
+            ${(lakeCnt === 0 && state.nasUpstream && state.nasUpstream.mode === 'offline')
+              ? '<span class="tag-chip c-warn">NAS 离线</span>'
+              : `<span class="tag-chip c-up">${lakeCnt}所日K</span>${(r.lake_1m_venues || []).length ? `<span class="tag-chip c-accent">${r.lake_1m_venues.length}所分K</span>` : ''}${l2Cnt ? `<span class="tag-chip c-warn">${l2Cnt}路L2</span>` : ''}`}
+          </td>
+          <td class="num" data-label="操作">
+            <button type="button" class="btn btn-sm" data-remove-watch="${r.sym}">移除</button>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    // -----------------------------------------------------------------------
+    // Event Delegation & On-Demand Universe Search (zero inline handlers!)
+    // -----------------------------------------------------------------------
+    let uniDebounce = null;
+    const uniInput = document.getElementById('global-uni-input');
+    const uniDrop = document.getElementById('global-uni-dropdown');
+
+    async function runUniverseSearch(q) {
+      const res = await apiFetch(`/v1/live/universe?q=${encodeURIComponent(q)}&limit=18`);
+      if (!res || !Array.isArray(res.items)) return;
+      if (!res.items.length) {
+        uniDrop.innerHTML = `<div class="uni-item c-muted">未找到匹配 "${q}" 的币种</div>`;
+        uniDrop.classList.add('open');
+        return;
+      }
+      uniDrop.innerHTML = res.items.map(it => {
+        const rk = it.rank ? `#${it.rank}` : '长尾';
+        const wlBtn = it.in_watchlist
+          ? `<button type="button" class="btn btn-sm" data-uni-pick="${it.sym}" data-uni-add="0" data-uni-tab="t3">已在观察池</button>`
+          : `<button type="button" class="btn btn-sm active" data-uni-pick="${it.sym}" data-uni-add="1" data-uni-tab="t3">★ 加入观察池</button>`;
+        return `<div class="uni-item" role="option">
+          <div>
+            <strong class="mono">${it.sym}</strong>
+            <span class="tag-chip c-muted" style="margin-left:4px;">${rk}</span>
+            <span class="c-muted" style="margin-left:6px;">${it.live_venues}所实时在线</span>
+          </div>
+          <div class="flex-wrap">
+            <span class="mono c-accent">$${fmtPx(it.price, it.dec)}</span>
+            <span class="mono c-muted">${fmtU(it.vol24hU)}</span>
+            <button type="button" class="btn btn-sm" data-uni-pick="${it.sym}" data-uni-add="0" data-uni-tab="t1">定位行情</button>
+            ${wlBtn}
+          </div>
+        </div>`;
+      }).join('');
+      uniDrop.classList.add('open');
+    }
+
+    uniInput.addEventListener('focus', () => { runUniverseSearch(uniInput.value.trim()); });
+    uniInput.addEventListener('input', () => {
+      clearTimeout(uniDebounce);
+      uniDebounce = setTimeout(() => runUniverseSearch(uniInput.value.trim()), 160);
+    });
+
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!t.closest('.uni-search-wrap')) uniDrop.classList.remove('open');
+
+      const tabBtn = t.closest('#board-tablist [role="tab"]');
+      if (tabBtn && tabBtn.dataset.tab) {
+        selectBoardTab(tabBtn.dataset.tab);
+        return;
+      }
+
+      const pageBtn = t.closest('[data-page-tbl][data-page-go]');
+      if (pageBtn && !pageBtn.disabled) {
+        const tbl = pageBtn.dataset.pageTbl;
+        const go = Number(pageBtn.dataset.pageGo);
+        if (state.pager[tbl] && Number.isFinite(go)) {
+          state.pager[tbl].page = Math.max(1, go);
+          if (tbl === 't1') renderTable1(0);
+          else if (tbl === 't2') renderTable2();
+          else if (tbl === 't3') renderTable3();
+        }
+        return;
+      }
+
+      const uniBtn = t.closest('[data-uni-pick]');
+      if (uniBtn) {
+        const sym = uniBtn.dataset.uniPick;
+        const add = uniBtn.dataset.uniAdd === '1';
+        const targetTab = uniBtn.dataset.uniTab || (add ? 't3' : 't1');
+        uniDrop.classList.remove('open');
+        uniInput.value = '';
+        inspectCoinOnDemand(sym, add, targetTab);
+        return;
+      }
+
+      const quickBtn = t.closest('[data-quick-add]');
+      if (quickBtn) {
+        inspectCoinOnDemand(quickBtn.dataset.quickAdd, true, 't3');
+        return;
+      }
+
+      const stableBtn = t.closest('[data-stable-pick]');
+      if (stableBtn) {
+        const sym = stableBtn.dataset.stablePick;
+        ['bitget', 'mexc', 'solana', 'pancake', 'uniswap'].forEach(vid => state.visibleVenues.add(vid));
+        state.venueUiKey = '';
+        inspectCoinOnDemand(sym, false, 't1');
+        return;
+      }
+
+      const starBtn = t.closest('[data-star-sym]');
+      if (starBtn) {
+        e.stopPropagation();
+        toggleWatchlistCoin(starBtn.dataset.starSym, false);
+        return;
+      }
+
+      const rmBtn = t.closest('[data-remove-watch]');
+      if (rmBtn) {
+        e.stopPropagation();
+        toggleWatchlistCoin(rmBtn.dataset.removeWatch, false);
+        return;
+      }
+
+      const jumpT2Btn = t.closest('[data-jump-t2]');
+      if (jumpT2Btn) {
+        e.stopPropagation();
+        inspectCoinOnDemand(jumpT2Btn.dataset.jumpT2, false, 't2');
+        return;
+      }
+
+      const watchRow = t.closest('[data-focus-watch]');
+      if (watchRow) {
+        state.focusSym = watchRow.dataset.focusWatch;
+        state.expandedSym = state.focusSym;
+        document.getElementById('sync-coin-label').textContent = state.focusSym;
+        renderTable1(0);
+        renderTable2();
+        renderTable3();
+        return;
+      }
+
+      const refreshL2Btn = t.closest('[data-refresh-l2]');
+      if (refreshL2Btn) {
+        e.stopPropagation();
+        fetchL2Check(refreshL2Btn.dataset.refreshL2, state.cat, true);
+        return;
+      }
+
+      const poolBtn = t.closest('[data-pool-mode]');
+      if (poolBtn) {
+        state.poolMode = poolBtn.dataset.poolMode;
+        document.querySelectorAll('[data-pool-mode]').forEach(b => b.classList.toggle('active', b.dataset.poolMode === state.poolMode));
+        state.pager.t1.page = 1;
+        pollLiveQuotes();
+        return;
+      }
+
+      const sigBtn = t.closest('[data-sig-filter]');
+      if (sigBtn) {
+        state.signalFilter = sigBtn.dataset.sigFilter;
+        document.querySelectorAll('[data-sig-filter]').forEach(b => b.classList.toggle('active', b.dataset.sigFilter === state.signalFilter));
+        state.pager.t1.page = 1;
+        renderTable1(0);
+        return;
+      }
+
+      const notBtn = t.closest('[data-notional]');
+      if (notBtn) {
+        const val = Number(notBtn.dataset.notional);
+        if (Number.isFinite(val) && val >= 1000) {
+          applyAndSyncFeeProfile({ notional_u: val });
+        }
+        return;
+      }
+
+      const t1Row = t.closest('[data-row-sym]');
+      if (t1Row) {
+        if (t.closest('a')) return;
+        const sym = t1Row.dataset.rowSym;
+        state.expandedSym = state.expandedSym === sym ? null : sym;
+        if (state.expandedSym) {
+          state.focusSym = sym;
+          document.getElementById('sync-coin-label').textContent = sym;
+          fetchL2Check(sym, state.cat, false);
+        }
+        renderTable1(0);
+        renderTable2();
+        return;
+      }
+
+      const t2Pill = t.closest('[data-t2-venue]');
+      if (t2Pill) {
+        state.t2VenueFilter = t2Pill.dataset.t2Venue;
+        state.pager.t2.page = 1;
+        renderVenueCheckboxes();
+        renderTable2();
+        return;
+      }
+
+      const catBtn = t.closest('.cat-btn');
+      if (catBtn) {
+        state.cat = catBtn.dataset.cat;
+        state.pager.t1.page = 1;
+        state.pager.t2.page = 1;
+        document.querySelectorAll('.cat-btn').forEach(b => {
+          b.className = b.dataset.cat === state.cat ? 'btn active cat-btn' : 'btn cat-btn';
+        });
+        if (state.expandedSym) fetchL2Check(state.expandedSym, state.cat, false);
+        renderTable1(0);
+        renderTable2();
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      const sizeSel = e.target.closest('[data-page-size]');
+      if (sizeSel) {
+        const tbl = sizeSel.dataset.pageSize;
+        const sz = Number(sizeSel.value);
+        if (state.pager[tbl] && Number.isFinite(sz) && sz > 0) {
+          state.pager[tbl].size = sz;
+          state.pager[tbl].page = 1;
+          if (tbl === 't1') renderTable1(0);
+          else if (tbl === 't2') renderTable2();
+          else if (tbl === 't3') renderTable3();
+        }
+      }
+    });
+
+    document.getElementById('venue-checkboxes').addEventListener('change', (e) => {
+      const chk = e.target.closest('[data-venue-chk]');
+      if (!chk) return;
+      const vid = chk.dataset.venueChk;
+      if (chk.checked) state.visibleVenues.add(vid);
+      else if (state.visibleVenues.size > 2) state.visibleVenues.delete(vid);
+      state.venueUiKey = '';
+      renderVenueCheckboxes();
+      renderTable1(0);
+    });
+
+    document.getElementById('mode-exec').addEventListener('click', () => {
+      state.spreadMode = 'exec';
+      document.getElementById('mode-exec').className = 'btn active';
+      document.getElementById('mode-last').className = 'btn';
+      renderTable1(0);
+    });
+    document.getElementById('mode-last').addEventListener('click', () => {
+      state.spreadMode = 'last';
+      document.getElementById('mode-last').className = 'btn active';
+      document.getElementById('mode-exec').className = 'btn';
+      renderTable1(0);
+    });
+    document.getElementById('t1-search').addEventListener('input', () => {
+      state.pager.t1.page = 1;
+      renderTable1(0);
+    });
+    document.getElementById('min-bps').addEventListener('change', () => {
+      state.pager.t1.page = 1;
+      renderTable1(0);
+    });
+    document.getElementById('t2-search').addEventListener('input', () => {
+      const val = document.getElementById('t2-search').value.trim();
+      if (val && document.getElementById('sync-selected-coin').checked) {
+        document.getElementById('sync-selected-coin').checked = false;
+      }
+      state.pager.t2.page = 1;
+      renderTable2();
+    });
+    document.getElementById('sync-selected-coin').addEventListener('change', () => {
+      state.pager.t2.page = 1;
+      renderTable2();
+    });
+    document.getElementById('t2-sort').addEventListener('change', () => {
+      state.pager.t2.page = 1;
+      renderTable2();
+    });
+    document.getElementById('t3-search').addEventListener('input', () => {
+      state.pager.t3.page = 1;
+      renderTable3();
+    });
+
+    // Feishu 4-Tier Net-Profit Alert Dialog
+    const feishuModal = document.createElement('dialog');
+    feishuModal.id = 'feishu-cfg-modal';
+    feishuModal.setAttribute('closedby', 'any');
+    feishuModal.setAttribute('aria-labelledby', 'feishu-modal-title');
+    feishuModal.style.cssText = 'background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:10px;padding:18px 20px;max-width:680px;width:94vw;';
+    document.body.appendChild(feishuModal);
+    attachLightDismissFallback(feishuModal);
+
+    const opKeyDlg = document.getElementById('op-key-dialog');
+    attachLightDismissFallback(opKeyDlg);
+    document.getElementById('btn-op-key').addEventListener('click', () => promptOpKeyUnlock(''));
+    document.getElementById('op-key-close').addEventListener('click', () => opKeyDlg.close());
+    document.getElementById('btn-op-key-clear').addEventListener('click', () => {
+      localStorage.removeItem('quant_api_key');
+      document.getElementById('inp-op-key').value = '';
+      refreshOpKeyBtn();
+      document.getElementById('op-key-msg').textContent = '已清除本地 Key，恢复只读模式。';
+    });
+    async function submitOpKeyUnlock() {
+      const inp = document.getElementById('inp-op-key');
+      const msg = document.getElementById('op-key-msg');
+      const k = normalizeOpKeyInput(inp.value);
+      inp.value = k;
+      if (!k) { msg.textContent = '请先输入运营 Key'; return; }
+      msg.textContent = '正在验证 Key...';
+      const prev = getSavedApiKey();
+      localStorage.setItem('quant_api_key', k);
+      try {
+        await apiFetch('/v1/oi/auth-check', { throwOnError: true });
+        refreshOpKeyBtn();
+        msg.textContent = '✅ 验证通过，已解锁写操作！';
+        setTimeout(() => opKeyDlg.close(), 600);
+      } catch (err) {
+        if (prev) localStorage.setItem('quant_api_key', prev);
+        else localStorage.removeItem('quant_api_key');
+        refreshOpKeyBtn();
+        const hint = err.status === 401
+          ? `Key 不匹配（已识别 ${k.length} 位），请核对是否完整复制`
+          : err.message;
+        msg.textContent = `❌ 验证失败: ${hint}`;
+      }
+    }
+    document.getElementById('btn-op-key-save').addEventListener('click', submitOpKeyUnlock);
+    document.getElementById('inp-op-key').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitOpKeyUnlock(); }
+    });
+    refreshOpKeyBtn();
+
+    async function openFeishuConfigModal() {
+      const res = await apiFetch('/v1/live/alert-config');
+      const cfg = res?.config || {};
+      const act = res?.active_alerts || [];
+      const tiers = cfg.tiers || {};
+      const actHtml = act.length
+        ? act.slice(0, 6).map(a => `<div style="padding:6px 8px;border:1px solid #1e293b;border-radius:6px;margin-bottom:5px;font-size:12px;">
+            <b>${a.level === 'critical' ? '🔴' : '🟡'} ${a.sym}</b> · ${a.kind_label} · <span class="c-muted">${a.headline}</span><br/>
+            <span class="mono">一档可吃净赚: <b class="c-up">$${(a.net_profit_exec_u || 0).toFixed(2)}</b> · 标准$1万仓净赚: <b class="c-up">$${(a.net_profit_10k_u || 0).toFixed(2)}</b> (持续 ${a.sustained_sec}s)</span>
+          </div>`).join('')
+        : '<div class="c-muted" style="font-size:12px;padding:8px 0;">当前盘面平静，暂无同时满足阈值与正扣费净利的异动标的（后台 24h 持续巡检中）。</div>';
+
+      feishuModal.innerHTML = `
+        <div class="row-between" style="border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:12px;">
+          <h1 id="feishu-modal-title" style="margin:0;font-size:15px;font-weight:700;">🔔 飞书四档分级预警 &amp; 扣费净利润监控设置</h1>
+          <button type="button" class="btn btn-sm" id="close-feishu-modal">关闭 ✕</button>
+        </div>
+        <div style="font-size:12px;line-height:1.6;margin-bottom:10px;" class="c-muted">
+          已启用四档独立阈值（①一线稳定币 10/25bp · ②USD1/USDGO等新兴稳定币 15/25bp &amp; 脱锚±30/80bp · ③主流大币 25/50bp · ④活跃山寨币 60/150bp），自动扣除<b>双边/四腿全流程手续费+滑点+链上Gas</b>，仅在扣费净利润达标时推送。
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:10px;">
+          <input id="wh-url-input" type="url" placeholder="粘贴飞书群自定义机器人 Webhook URL (https://open.feishu.cn/open-apis/bot/v2/hook/...)" value="${cfg.masked_webhook && cfg.masked_webhook.startsWith('http') ? cfg.masked_webhook : ''}" style="width:100%;padding:7px 10px;background:#090f1d;border:1px solid #334155;border-radius:6px;color:#e2e8f0;font-size:12px;" />
+          <button type="button" class="btn active" id="save-test-feishu">保存并发送测试卡片</button>
+        </div>
+        <div id="feishu-test-msg" class="mono" style="font-size:12px;margin-bottom:10px;color:#38bdf8;">
+          状态：${cfg.has_webhook || cfg.has_app_bot ? '✅ 飞书推送通道已就绪 (冷却防刷屏 20 分钟)' : '⏳ 待填入飞书群 Webhook 或绑定应用机器人'}
+        </div>
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;">当前实时命中候选池（含扣费净利润测算）：</div>
+        <div style="max-height:220px;overflow:auto;">${actHtml}</div>
+      `;
+      feishuModal.showModal();
+      document.getElementById('close-feishu-modal').onclick = () => feishuModal.close();
+      document.getElementById('save-test-feishu').onclick = async () => {
+        const msgEl = document.getElementById('feishu-test-msg');
+        const whVal = document.getElementById('wh-url-input').value.trim();
+        msgEl.textContent = '正在推送实测净利卡片至飞书...';
+        const headers = { 'Content-Type': 'application/json' };
+        const apiKey = getSavedApiKey();
+        if (apiKey) headers['X-API-Key'] = apiKey;
+        const resp = await fetch(apiBase + '/v1/live/alert-test', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(whVal && !whVal.includes('...') ? { enabled: true, feishu_webhook_url: whVal } : { enabled: true })
+        }).catch(e => ({ ok: false, status: 0, _err: String(e) }));
+        if (resp.status === 401) {
+          msgEl.style.color = '#f59e0b';
+          msgEl.textContent = '🔒 此写操作需要运营 Key 解锁，请先在弹窗中填入运营 Key 后重试。';
+          promptOpKeyUnlock('发送飞书测试卡片需要运营 Key 解锁。');
+          return;
+        }
+        const r = resp._err
+          ? { ok: false, message: resp._err }
+          : await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }));
+        msgEl.style.color = r.ok ? '#10b981' : '#f59e0b';
+        msgEl.textContent = r.ok
+          ? '✅ 飞书测试卡片发送成功！请查看飞书消息。'
+          : `提示：${r.message || r.detail || '请先粘贴有效的飞书群机器人 Webhook URL'}`;
+        pollLiveQuotes();
+      };
+    }
+    document.getElementById('open-feishu-cfg').addEventListener('click', openFeishuConfigModal);
+
+    // Minimalist Account VIP Fee Schedule Dialog Logic (No Op-Key Lock)
+    const vipDlg = document.getElementById('vip-fee-dialog');
+    const vipForm = document.getElementById('vip-fee-form');
+    attachLightDismissFallback(vipDlg);
+
+    const VIP_REF_TEMPLATE = {
+      binance:     { perp_maker: 0.0,  perp_taker: 2.0, spot_maker: 2.0, spot_taker: 4.0, enabled: true },
+      okx:         { perp_maker: 0.0,  perp_taker: 2.5, spot_maker: 2.0, spot_taker: 4.5, enabled: true },
+      bitget:      { perp_maker: 0.5,  perp_taker: 3.0, spot_maker: 2.5, spot_taker: 5.0, enabled: true },
+      mexc:        { perp_maker: 0.0,  perp_taker: 1.0, spot_maker: 0.0, spot_taker: 2.0, enabled: true },
+      bybit:       { perp_maker: 0.5,  perp_taker: 2.8, spot_maker: 2.5, spot_taker: 4.5, enabled: true },
+      hyperliquid: { perp_maker: 0.0,  perp_taker: 2.5, spot_maker: 0.0, spot_taker: 2.5, enabled: true },
+      aster:       { perp_maker: 0.0,  perp_taker: 2.5, spot_maker: 0.0, spot_taker: 2.5, enabled: true }
+    };
+
+    function renderVipRows(profile) {
+      const makeRow = (vid) => {
+        const vMeta = state.venues.find(x => x.id === vid) || DEFAULT_VENUES.find(x => x.id === vid) || { id: vid, name: vid };
+        const vf = profile.venues?.[vid] || DEFAULT_FEE_PROFILE.venues[vid] || { perp_maker: 2, perp_taker: 5, spot_maker: 8, spot_taker: 10, enabled: false };
+        const perpOnly = PERP_ONLY_VENUES.has(vid);
+        const inp = (field, val, disabled = false) => disabled
+          ? `<span class="c-muted">—</span>`
+          : `<input class="vip-inp" type="text" inputmode="decimal" name="${esc(vid)}__${esc(field)}" data-vip-vid="${esc(vid)}" data-vip-field="${esc(field)}" value="${Number(val).toFixed(2).replace(/\.00$/, '.0')}" aria-label="${esc(vMeta.name)} ${esc(field)} bps" />`;
+        return `<tr>
+          <td><input class="vip-chk" type="checkbox" data-vip-en="${esc(vid)}" ${vf.enabled ? 'checked' : ''} aria-label="启用 ${esc(vMeta.name)}" /></td>
+          <td><strong>${esc(vMeta.name)}</strong> <small class="c-muted">${esc(vMeta.kind || '')}</small></td>
+          <td>${inp('perp_maker', vf.perp_maker, false)}</td>
+          <td>${inp('perp_taker', vf.perp_taker, false)}</td>
+          <td>${inp('spot_maker', vf.spot_maker, perpOnly)}</td>
+          <td>${inp('spot_taker', vf.spot_taker, perpOnly)}</td>
+        </tr>`;
+      };
+      const extIds = Object.keys(DEFAULT_FEE_PROFILE.venues).filter(id => !PRIMARY_VENUE_IDS.includes(id));
+      document.getElementById('vip-primary-rows').innerHTML = PRIMARY_VENUE_IDS.map(makeRow).join('');
+      document.getElementById('vip-extended-rows').innerHTML = extIds.map(makeRow).join('');
+      updateVipCostPreview();
+    }
+
+    function validateVipInput(el) {
+      const v = Number(el.value.trim());
+      if (!el.value.trim() || !Number.isFinite(v) || v < -10 || v > 50) {
+        el.setCustomValidity('请输入 -10 到 50 之间的数字 (bps)');
+        el.setAttribute('aria-invalid', 'true');
+        return false;
+      }
+      el.setCustomValidity('');
+      el.removeAttribute('aria-invalid');
+      return true;
+    }
+
+    function updateVipCostPreview() {
+      const el = document.getElementById('vip-cost-preview');
+      if (!el) return;
+      const bnT = Number(vipForm.querySelector('[data-vip-vid="binance"][data-vip-field="perp_taker"]')?.value ?? 4);
+      const okM = Number(vipForm.querySelector('[data-vip-vid="okx"][data-vip-field="perp_maker"]')?.value ?? 2);
+      const tgt = Number(state.feeProfile?.notional_u || 100000);
+      if (Number.isFinite(bnT) && Number.isFinite(okM)) {
+        const bps = 2 * (bnT + okM);
+        el.textContent = `示例(BN+OKX M+T 4腿): ${bps.toFixed(1)} bps ≈ $${(tgt * bps / 10000).toFixed(0)} / ${(tgt / 10000).toFixed(0)}万U`;
+      }
+    }
+
+    async function applyAndSyncFeeProfile(patch, statusEl = null) {
+      const next = mergeFeeProfile({
+        ...state.feeProfile,
+        ...patch,
+        venues: patch.venues ? { ...state.feeProfile.venues, ...patch.venues } : state.feeProfile.venues,
+        updated_at_ms: Date.now()
+      });
+      state.feeProfile = next;
+      localStorage.setItem('qdh_fee_profile_v2', JSON.stringify(next));
+      // Sync visible columns to include enabled primary venues
+      PRIMARY_VENUE_IDS.forEach(vid => {
+        if (next.venues[vid]?.enabled) state.visibleVenues.add(vid);
+      });
+      syncToolbarFromProfile();
+      renderTable1(0);
+      if (state.expandedSym) fetchL2Check(state.expandedSym, state.cat, false);
+
+      // Persist silently to server without ever blocking behind an op-key lock
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        const k = getSavedApiKey();
+        if (k) headers['X-API-Key'] = k;
+        const resp = await fetch(apiBase + '/v1/live/fee-profile', {
+          method: 'POST', headers, body: JSON.stringify(next)
+        });
+        if (resp.ok) {
+          const j = await resp.json().catch(() => null);
+          if (j?.profile) {
+            state.feeProfile = mergeFeeProfile(j.profile);
+            localStorage.setItem('qdh_fee_profile_v2', JSON.stringify(state.feeProfile));
+          }
+          if (statusEl) { statusEl.className = 'c-up'; statusEl.textContent = '✅ 已保存至服务端与本地，全表及预警均已按新 VIP 费率生效。'; }
+          return true;
+        }
+        if (statusEl) { statusEl.className = 'c-accent'; statusEl.textContent = '✅ 已保存至当前浏览器并立即生效（服务端只读模式，未覆盖全局配置）。'; }
+        return true;
+      } catch (_) {
+        if (statusEl) { statusEl.className = 'c-accent'; statusEl.textContent = '✅ 已保存至本地浏览器并立即生效。'; }
+        return true;
+      }
+    }
+
+    document.getElementById('open-vip-fee').addEventListener('click', () => {
+      renderVipRows(state.feeProfile);
+      document.getElementById('vip-fee-msg').textContent = '';
+      vipDlg.showModal();
+    });
+    document.getElementById('vip-fee-close').addEventListener('click', () => vipDlg.close());
+    document.getElementById('vip-fee-cancel').addEventListener('click', () => vipDlg.close());
+    document.getElementById('vip-preset-retail').addEventListener('click', () => {
+      renderVipRows(DEFAULT_FEE_PROFILE);
+      document.getElementById('vip-fee-msg').textContent = '已载入普通默认费率，点击「保存并立即生效」应用。';
+    });
+    document.getElementById('vip-preset-vip').addEventListener('click', () => {
+      const merged = mergeFeeProfile({ ...state.feeProfile, venues: { ...state.feeProfile.venues, ...VIP_REF_TEMPLATE } });
+      renderVipRows(merged);
+      document.getElementById('vip-fee-msg').textContent = '已载入参考大户 VIP 模板，请按自己实际账户微调后保存。';
+    });
+
+    vipForm.addEventListener('focusout', (e) => {
+      if (e.target.classList?.contains('vip-inp')) {
+        validateVipInput(e.target);
+        updateVipCostPreview();
+      }
+    });
+    vipForm.addEventListener('input', (e) => {
+      if (e.target.classList?.contains('vip-inp')) {
+        e.target.setCustomValidity('');
+        e.target.removeAttribute('aria-invalid');
+        updateVipCostPreview();
+      }
+    });
+    vipForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById('vip-fee-msg');
+      const inputs = Array.from(vipForm.querySelectorAll('.vip-inp'));
+      let firstBad = null;
+      inputs.forEach(inp => {
+        if (!validateVipInput(inp) && !firstBad) firstBad = inp;
+      });
+      if (firstBad) {
+        msgEl.className = 'c-down';
+        msgEl.textContent = '❌ 存在无效费率，请输入 -10 到 50 之间的数字 (bps)。';
+        firstBad.focus();
+        return;
+      }
+      const nextVenues = JSON.parse(JSON.stringify(state.feeProfile.venues));
+      vipForm.querySelectorAll('[data-vip-en]').forEach(chk => {
+        const vid = chk.dataset.vipEn;
+        if (!nextVenues[vid]) nextVenues[vid] = { ...DEFAULT_FEE_PROFILE.venues[vid] };
+        nextVenues[vid].enabled = Boolean(chk.checked);
+      });
+      inputs.forEach(inp => {
+        const vid = inp.dataset.vipVid, field = inp.dataset.vipField;
+        if (!nextVenues[vid]) nextVenues[vid] = { ...DEFAULT_FEE_PROFILE.venues[vid] };
+        nextVenues[vid][field] = Number(inp.value.trim());
+      });
+      const saveBtn = document.getElementById('vip-fee-save');
+      saveBtn.disabled = true;
+      try {
+        await applyAndSyncFeeProfile({ venues: nextVenues }, msgEl);
+        setTimeout(() => { if (vipDlg.open) vipDlg.close(); }, 650);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    // Toolbar target notional + execution mode bindings
+    const notionalEl = document.getElementById('target-notional');
+    notionalEl.addEventListener('change', () => {
+      const val = Number(String(notionalEl.value || '').replace(/[^\d.]/g, ''));
+      if (Number.isFinite(val) && val >= 1000 && val <= 5000000) {
+        applyAndSyncFeeProfile({ notional_u: val });
+      } else {
+        notionalEl.value = String(Math.round(state.feeProfile?.notional_u || 100000));
+      }
+    });
+    document.querySelectorAll('input[name="exec_mode"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        if (radio.checked) applyAndSyncFeeProfile({ exec_mode: radio.value });
+      });
+    });
+
+    initTabsEnhancements();
+    syncToolbarFromProfile();
+    renderVenueCheckboxes();
+    pollLiveQuotes().then(() => pollDossier());
+    setInterval(pollLiveQuotes, 2500);
+    setInterval(pollDossier, 6000);
+  </script>
+</body>
+</html>
