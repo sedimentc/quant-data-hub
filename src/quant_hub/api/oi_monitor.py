@@ -3220,64 +3220,82 @@ def ensure_dw_bulk_loaded() -> dict[str, dict[str, list[dict[str, Any]]]]:
 
 def get_radar_dw_summary(
     syms: list[str] | set[str],
-    venues: tuple[str, ...] = ("binance", "okx", "bitget", "mexc", "bybit"),
+    venues: tuple[str, ...] = ("binance", "okx", "bybit", "bitget", "mexc", "gate", "kucoin", "htx"),
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """Build compact per-symbol CEX deposit/withdraw summary for Cross-Exchange Radar (zero blocking I/O)."""
+    """Build compact per-symbol multi-chain CEX deposit/withdraw summary for Cross-Exchange Radar (zero blocking I/O)."""
     bulk = ensure_dw_bulk_loaded()
     okx_flag = _okx_dw_status_flag()
     bybit_flag = _bybit_dw_status_flag()
     now = time.time()
-    covered: list[str] = []
+    primary_5 = ("binance", "okx", "bitget", "mexc", "bybit")
+    covered_5: list[str] = []
+    covered_all: list[str] = []
     for vid in venues:
         if vid == "bybit" and bybit_flag != "active":
             continue
         if vid == "okx" and okx_flag != "active":
             continue
         if _DW_VENUE_CHECKED_AT.get(vid, 0.0) > 0:
-            covered.append(vid)
+            covered_all.append(vid)
+            if vid in primary_5:
+                covered_5.append(vid)
 
     dw_meta = {
         "last_scan_ms": int(_DW_BULK_LAST_TS * 1000) if _DW_BULK_LAST_TS else 0,
         "okx_status": okx_flag,
         "bybit_status": bybit_flag,
         "bybit_error": _DW_BYBIT_LAST_ERR,
-        "covered_venues": covered,
-        "total_cex": len(venues),
+        "covered_venues": covered_5,
+        "covered_all_venues": covered_all,
+        "total_cex": len(primary_5),
     }
 
     summary: dict[str, dict[str, Any]] = {}
     for sym in syms:
         s_map = bulk.get(sym) or {}
         per_v: dict[str, Any] = {}
+        sym_chains: set[str] = set()
+        partial_blocks: list[str] = []
         for vid in venues:
             if vid == "bybit" and bybit_flag != "active":
-                per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "chains": []}
+                per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
                 continue
             if vid == "okx" and okx_flag != "active":
-                per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "chains": []}
+                per_v[vid] = {"status": "unconfigured", "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
                 continue
             v_rows = s_map.get(vid) or []
             if not v_rows:
                 checked_ts = _DW_VENUE_CHECKED_AT.get(vid, 0.0)
                 st = "not_listed" if (checked_ts > 0 and (now - checked_ts) <= 600) else "unknown"
-                per_v[vid] = {"status": st, "anyDep": None, "anyWd": None, "allClosed": False, "chains": []}
+                per_v[vid] = {"status": st, "anyDep": None, "anyWd": None, "allClosed": False, "isAlphaOnly": False, "chains": []}
                 continue
             chains_out = []
             dep_vals: list[bool] = []
             wd_vals: list[bool] = []
+            alpha_flags: list[bool] = []
             for r in v_rows:
+                ch_canon = _dw_chain(r)
+                if ch_canon and ch_canon.upper() not in _DW_IGNORED_NATIVE_CHAINS:
+                    sym_chains.add(ch_canon)
                 d_ok = r.get("deposit_open")
                 w_ok = r.get("withdraw_open")
+                is_al = bool(r.get("is_alpha"))
+                alpha_flags.append(is_al)
                 if d_ok is not None:
                     dep_vals.append(bool(d_ok))
                 if w_ok is not None:
                     wd_vals.append(bool(w_ok))
+                if vid in primary_5 and (d_ok is False or w_ok is False):
+                    tag_act = "停充提" if (d_ok is False and w_ok is False) else ("停提" if w_ok is False else "停充")
+                    partial_blocks.append(f"{VENUE_NAMES.get(vid, vid)}({ch_canon}{tag_act})")
                 chains_out.append(
                     {
-                        "chain": _dw_chain(r),
+                        "chain": ch_canon,
                         "net": str(r.get("network") or ""),
                         "dep": d_ok,
                         "wd": w_ok,
+                        "isAlpha": is_al,
+                        "alphaOffline": bool(r.get("alpha_offline")),
                         "contract": str(r.get("contract") or ""),
                         "wdFee": str(r.get("withdraw_fee") or ""),
                     }
@@ -3289,8 +3307,17 @@ def get_radar_dw_summary(
                 "anyDep": any_dep,
                 "anyWd": any_wd,
                 "allClosed": (any_dep is False and any_wd is False),
-                "chains": chains_out[:12],
+                "hasChainClosed": (False in dep_vals) or (False in wd_vals),
+                "isAlphaOnly": bool(alpha_flags) and all(alpha_flags),
+                "chains": chains_out[:16],
             }
+        sorted_chains = sorted(sym_chains)
+        per_v["_meta"] = {
+            "chains": sorted_chains,
+            "multiChain": len(sorted_chains) >= 2,
+            "chainCount": len(sorted_chains),
+            "partialBlocks": partial_blocks[:6],
+        }
         summary[sym] = per_v
     return summary, dw_meta
 
@@ -3311,6 +3338,10 @@ def match_transfer_routes(
         return {"status": "unconfigured", "common_chains": [], "reason": f"{VENUE_NAMES.get(buy_vid, buy_vid)}充提待配Key"}
     if s_info.get("status") == "unconfigured":
         return {"status": "unconfigured", "common_chains": [], "reason": f"{VENUE_NAMES.get(sell_vid, sell_vid)}充提待配Key"}
+    if b_info.get("status") == "not_listed":
+        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(buy_vid, buy_vid)}无现货钱包"}
+    if s_info.get("status") == "not_listed":
+        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(sell_vid, sell_vid)}无现货钱包"}
     if b_info.get("status") != "known" or s_info.get("status") != "known":
         return {"status": "unknown", "common_chains": [], "reason": "充提目录暂缺"}
 
@@ -3323,12 +3354,13 @@ def match_transfer_routes(
             "reason": f"{VENUE_NAMES.get(buy_vid, buy_vid)}停提 & {VENUE_NAMES.get(sell_vid, sell_vid)}停充",
         }
     if not b_wd_chains:
-        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(buy_vid, buy_vid)}暂停提币"}
+        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(buy_vid, buy_vid)}全链暂停提币"}
     if not s_dep_chains:
-        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(sell_vid, sell_vid)}暂停充币"}
+        return {"status": "blocked", "common_chains": [], "reason": f"{VENUE_NAMES.get(sell_vid, sell_vid)}全链暂停充币"}
 
     common: list[dict[str, str]] = []
     seen_ch: set[str] = set()
+    contract_conflict = False
     for bc in b_wd_chains:
         b_ch = str(bc.get("chain") or "").upper()
         b_ct = str(bc.get("contract") or "").lower()
@@ -3337,16 +3369,24 @@ def match_transfer_routes(
             s_ct = str(sc.get("contract") or "").lower()
             if not b_ch or b_ch != s_ch:
                 continue
-            # If both sides report a contract address, require exact match to avoid wrong-token bridges
             if b_ct and s_ct and b_ct != s_ct:
+                contract_conflict = True
                 continue
             if b_ch not in seen_ch:
                 seen_ch.add(b_ch)
-                common.append({"chain": b_ch, "wdFee": str(bc.get("wdFee") or "")})
+                common.append({"chain": b_ch, "wdFee": str(bc.get("wdFee") or ""), "isAlpha": bool(bc.get("isAlpha") or sc.get("isAlpha"))})
 
     if common:
         return {"status": "open", "common_chains": common, "reason": ""}
-    return {"status": "blocked", "common_chains": [], "reason": "无共同可用充提链"}
+    if contract_conflict:
+        return {"status": "blocked", "common_chains": [], "reason": "同链合约地址不一致"}
+    b_open_names = "/".join(sorted({str(c.get("chain") or "") for c in b_wd_chains if c.get("chain")}))
+    s_open_names = "/".join(sorted({str(c.get("chain") or "") for c in s_dep_chains if c.get("chain")}))
+    return {
+        "status": "blocked",
+        "common_chains": [],
+        "reason": f"链不匹配({VENUE_NAMES.get(buy_vid, buy_vid)}可提:{b_open_names} vs {VENUE_NAMES.get(sell_vid, sell_vid)}可充:{s_open_names})",
+    }
 
 
 def _summarize_dw_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -3613,8 +3653,11 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
         if not by_ccy:
             return []
         cached_b = bulk_sym_map.get("bybit")
-        if not force and cached_b is not None and (time.time() - _DW_BYBIT_CHECKED_AT) <= 360:
-            return [dict(x) for x in cached_b]
+        if not force and (time.time() - _DW_BYBIT_CHECKED_AT) <= 360:
+            if cached_b is not None:
+                return [dict(x) for x in cached_b]
+            notes["bybit"] = "Bybit 现货未上架（仅永续合约，无现货充提钱包）"
+            return []
         try:
             qs = f"coin={by_ccy}"
             hdrs = _bybit_signed_headers(qs)
@@ -3625,7 +3668,10 @@ def get_coin_dw_status(sym: str, force: bool = False) -> dict[str, Any]:
                 j = r.json() if r.content else {}
                 if r.status_code == 200 and int(j.get("retCode", -1)) == 0:
                     parsed = _parse_bybit_coin_rows((j.get("result") or {}).get("rows") or [])
-                    return parsed.get(sym_u, [])
+                    b_out = parsed.get(sym_u, [])
+                    if not b_out:
+                        notes["bybit"] = "Bybit 现货未上架（仅永续合约，无现货充提钱包）"
+                    return b_out
                 if cached_b is not None:
                     notes["bybit"] = "Bybit 实时接口受限，已回退最近巡检缓存"
                     return [dict(x) for x in cached_b]

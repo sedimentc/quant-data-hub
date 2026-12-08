@@ -2783,7 +2783,8 @@
         return;
       }
       _dwRouteLookup = routes;
-      const venues = new Set(['binance', 'gate', 'bitget', 'mexc', 'kucoin']);
+      const venues = new Set(['binance', 'bybit', 'gate', 'bitget', 'mexc', 'kucoin']);
+      if ((status.watcher || {}).okx_status === 'active') venues.add('okx');
       const labels = {...VENUE_LABELS};
       for (const r of routes) {
         venues.add(r.venue);
@@ -2848,11 +2849,11 @@
       }).join('');
       const w = status.watcher || {};
       const wTxt = w.tracked_routes ? ` · 24×7 每${Math.round((w.interval_sec || 180) / 60)}分钟全市场巡检（追踪 ${Number(w.tracked_routes).toLocaleString()} 条通道）` : '';
-      const dwSources = w.okx_status === 'active'
-        ? '充提源（Binance 现货/Alpha · OKX · Gate · Bitget · MEXC · KuCoin · HTX）'
-        : (w.okx_status === 'missing_passphrase'
-          ? '充提源（Binance 现货/Alpha · Gate · Bitget · MEXC · KuCoin · HTX · OKX 待补 Passphrase）'
-          : '公开充提源（Binance 现货/Alpha · Gate · Bitget · MEXC · KuCoin · HTX）');
+      const activeSrcList = ['Binance 现货/Alpha'];
+      if (w.okx_status === 'active') activeSrcList.push('OKX');
+      if (w.bybit_status === 'active') activeSrcList.push('Bybit');
+      activeSrcList.push('Gate', 'Bitget', 'MEXC', 'KuCoin', 'HTX');
+      const dwSources = `充提源（${activeSrcList.join(' · ')}）`;
       $('dt-dw-summary').textContent = isStockNoChain
         ? '🏛️ 该标的为股票 / Pre-IPO / 传统资产代币化合约，不属于某条链上的可提现加密货币，无跨所链上充提通道（不触发充提暂停告警）'
         : `${dwSources}· 已取得 ${routes.length} 条记录${wTxt} · 点击状态格看明细与开关时间轴`;

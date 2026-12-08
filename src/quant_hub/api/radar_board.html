@@ -541,6 +541,45 @@
     .l2-card {
       padding: 8px 10px; border: 1px solid #1e293b; border-radius: 7px; background: #111b2e; font-size: 11.5px;
     }
+    /* Reused directly from OI Monitor: Multi-Chain Deposit/Withdraw Matrix & Route Detail Modal */
+    .dw-matrix-box {
+      margin-bottom: 12px; padding: 10px 12px; border: 1px solid #24344d; border-radius: 8px; background: #0a1222;
+    }
+    .dw-matrix-wrap { overflow-x: auto; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: 7px; }
+    .dw-matrix-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .dw-matrix-tbl th, .dw-matrix-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    .dw-matrix-tbl thead th { background: #131d31; color: var(--muted); font-weight: 600; font-size: 11px; position: static; }
+    .dw-matrix-tbl tbody th { background: #0e1729; position: static; white-space: nowrap; }
+    .dw-matrix-tbl tr:last-child th, .dw-matrix-tbl tr:last-child td { border-bottom: none; }
+    .dw-cell-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .dw-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.25;
+      background: #090f1d; border: 1px solid #334155; color: var(--fg);
+      cursor: pointer; transition: border-color 0.15s, background 0.15s;
+      white-space: nowrap; font-family: inherit;
+    }
+    .dw-chip:hover, .dw-chip:focus-visible {
+      border-color: var(--accent); background: rgba(56, 189, 248, 0.12); outline: none;
+    }
+    .dw-chip .dw-net { color: var(--muted); font-size: 10.5px; font-weight: 600; }
+    .dw-chip .dw-ico { color: var(--muted); font-size: 10.5px; margin-left: 1px; }
+    .dw-alpha-tag {
+      padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700;
+      background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.45);
+    }
+    .tag-chain {
+      display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px;
+      font-size: 10px; font-weight: 600; color: #93c5fd; background: rgba(59,130,246,0.14);
+      border: 1px solid rgba(59,130,246,0.35); vertical-align: middle;
+    }
+    .dw-kv-list { display: flex; flex-direction: column; gap: 7px; }
+    .dw-kv-row {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+      padding: 6px 9px; border-radius: 6px; background: #090f1d; border: 1px solid var(--border); font-size: 12.5px;
+    }
+    .dw-kv-row .dw-k { color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+    .dw-kv-row .dw-v { text-align: right; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     @media (pointer: coarse) {
       .notional-inp, .vip-inp { font-size: 16px; min-height: 40px; }
       .pill-btn-xs { min-height: 36px; padding: 6px 10px; }
@@ -876,6 +915,15 @@
     </form>
   </dialog>
 
+  <!-- Reused directly from OI Monitor: Per-Chain Deposit/Withdraw Route Detail Dialog -->
+  <dialog id="dw-detail-dialog" class="op-dialog" style="width:min(540px,95vw);" closedby="any" aria-labelledby="dw-dlg-title">
+    <div class="dlg-head">
+      <h1 id="dw-dlg-title">充提网络明细</h1>
+      <button id="dw-dlg-close" type="button" class="btn btn-sm">✕ 关闭</button>
+    </div>
+    <div id="dw-dlg-body" class="dw-kv-list"></div>
+  </dialog>
+
   <!-- Native Light-Dismiss Dialog for Operator Key Unlock (shared quant_api_key with OI Monitor) -->
   <dialog id="op-key-dialog" class="op-dialog" closedby="any" aria-labelledby="op-key-title">
     <div class="dlg-head">
@@ -1005,6 +1053,8 @@
       usdcUsdtRate: 1.0,
       dwSummary: {},
       dwMeta: {},
+      dwCoinDetail: {},
+      dwCoinLoading: {},
       l2Cache: {},
       l2Detail: {},
       l2Loading: {},
@@ -1174,6 +1224,25 @@
         const cov = Array.isArray(dm.covered_venues) ? dm.covered_venues.length : 0;
         const byNote = dm.bybit_status === 'active' ? '5所全通' : 'Bybit待配Key';
         fxEl.textContent = `USDC/USDT ${rate} · 充提 ${cov}/5 CEX (${byNote})`;
+      }
+    }
+
+    async function fetchCoinDwDetail(sym, force = false) {
+      if (!sym) return;
+      const existing = state.dwCoinDetail[sym];
+      if (!force && existing && (Date.now() - (existing._clientAt || 0)) < 35000) return;
+      if (state.dwCoinLoading[sym]) return;
+      state.dwCoinLoading[sym] = true;
+      renderTable1(0);
+      try {
+        const res = await apiFetch(`/v1/oi/dw-status?sym=${encodeURIComponent(sym)}${force ? '&force=true' : ''}`);
+        if (res && res.sym) {
+          res._clientAt = Date.now();
+          state.dwCoinDetail[sym] = res;
+        }
+      } finally {
+        state.dwCoinLoading[sym] = false;
+        renderTable1(0);
       }
     }
 
@@ -1686,24 +1755,33 @@
       if (!b || !s) return { status: 'unknown', chains: [], reason: '充提未覆盖' };
       if (b.status === 'unconfigured') return { status: 'unconfigured', chains: [], reason: `${vName(buyId)}待配Key` };
       if (s.status === 'unconfigured') return { status: 'unconfigured', chains: [], reason: `${vName(sellId)}待配Key` };
+      if (b.status === 'not_listed') return { status: 'blocked', chains: [], reason: `${vName(buyId)}无现货钱包` };
+      if (s.status === 'not_listed') return { status: 'blocked', chains: [], reason: `${vName(sellId)}无现货钱包` };
       if (b.status !== 'known' || s.status !== 'known') return { status: 'unknown', chains: [], reason: '充提目录暂缺' };
       const bWd = (b.chains || []).filter(c => c.wd === true);
       const sDep = (s.chains || []).filter(c => c.dep === true);
-      if (!bWd.length && !sDep.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}停提 & ${vName(sellId)}停充` };
-      if (!bWd.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}停提` };
-      if (!sDep.length) return { status: 'blocked', chains: [], reason: `${vName(sellId)}停充` };
+      if (!bWd.length && !sDep.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}全链停提 & ${vName(sellId)}全链停充` };
+      if (!bWd.length) return { status: 'blocked', chains: [], reason: `${vName(buyId)}全链停提` };
+      if (!sDep.length) return { status: 'blocked', chains: [], reason: `${vName(sellId)}全链停充` };
       const common = [], seen = new Set();
+      let contractConflict = false;
       for (const bc of bWd) {
         const bCh = String(bc.chain || '').toUpperCase(), bCt = String(bc.contract || '').toLowerCase();
         for (const sc of sDep) {
           const sCh = String(sc.chain || '').toUpperCase(), sCt = String(sc.contract || '').toLowerCase();
           if (!bCh || bCh !== sCh) continue;
-          if (bCt && sCt && bCt !== sCt) continue;
-          if (!seen.has(bCh)) { seen.add(bCh); common.push({ chain: bCh, wdFee: bc.wdFee || '' }); }
+          if (bCt && sCt && bCt !== sCt) { contractConflict = true; continue; }
+          if (!seen.has(bCh)) {
+            seen.add(bCh);
+            common.push({ chain: bCh, wdFee: bc.wdFee || '', isAlpha: Boolean(bc.isAlpha || sc.isAlpha) });
+          }
         }
       }
       if (common.length) return { status: 'open', chains: common, reason: '' };
-      return { status: 'blocked', chains: [], reason: '无共同充提链' };
+      if (contractConflict) return { status: 'blocked', chains: [], reason: '同链合约地址不一致' };
+      const bOpen = [...new Set(bWd.map(x => x.chain).filter(Boolean))].join('/');
+      const sOpen = [...new Set(sDep.map(x => x.chain).filter(Boolean))].join('/');
+      return { status: 'blocked', chains: [], reason: `链不匹配(${vName(buyId)}可提:${bOpen} vs ${vName(sellId)}可充:${sOpen})` };
     }
 
     function hasAnyDwBlock(sym, vids) {
@@ -1714,10 +1792,183 @@
         const info = sMap[vid];
         if (!info || info.status !== 'known') continue;
         const vName = state.venues.find(x => x.id === vid)?.name || vid;
-        if (info.anyWd === false) blocked.push(`${vName}停提`);
-        else if (info.anyDep === false) blocked.push(`${vName}停充`);
+        if (info.anyWd === false) {
+          blocked.push(`${vName}全链停提`);
+        } else if (info.anyDep === false) {
+          blocked.push(`${vName}全链停充`);
+        } else if (info.hasChainClosed) {
+          const closedChs = (info.chains || [])
+            .filter(c => c.wd === false || c.dep === false)
+            .map(c => `${c.chain}${c.wd === false && c.dep === false ? '停充提' : (c.wd === false ? '停提' : '停充')}`);
+          if (closedChs.length) blocked.push(`${vName}(${closedChs.slice(0, 2).join(',')})`);
+        }
       }
       return blocked.join(' / ');
+    }
+
+    function formatVenuePerChainSummary(dwV, vid) {
+      if (!dwV) return PERP_ONLY_VENUES.has(vid) ? '链上永续(无需充提)' : '—';
+      if (dwV.status === 'unconfigured') return '待配只读Key';
+      if (dwV.status === 'not_listed') return '无现货钱包(仅合约)';
+      if (dwV.status !== 'known') return '目录同步中';
+      const chains = dwV.chains || [];
+      if (!chains.length) return '无现货钱包';
+      return chains.slice(0, 4).map(c => {
+        const al = c.isAlpha ? '[Alpha]' : '';
+        const st = (c.dep && c.wd) ? '充✓提✓' : `${c.dep ? '充✓' : '充✗'}${c.wd ? '提✓' : '提✗'}`;
+        return `${c.chain}${al}:${st}`;
+      }).join(' · ') + (chains.length > 4 ? ` +${chains.length - 4}链` : '');
+    }
+
+    // Reused directly from OI Monitor: Per-chain D/W timing, matrix, and route detail modal
+    let _radarDwRouteLookup = [];
+    const RADAR_VENUE_COLORS = {
+      binance: '#f59e0b', okx: '#e2e8f0', bybit: '#a78bfa', bitget: '#06b6d4',
+      mexc: '#38bdf8', gate: '#3b82f6', kucoin: '#10b981', htx: '#60a5fa'
+    };
+
+    function fmtDwElapsed(ms) {
+      if (!ms || ms <= 0) return '';
+      const sec = Math.max(1, Math.floor((Date.now() - ms) / 1000));
+      if (sec < 60) return `${sec}秒`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}分钟`;
+      if (sec < 86400) return `${(sec / 3600).toFixed(1)}小时`;
+      return `${(sec / 86400).toFixed(1)}天`;
+    }
+
+    function fmtDwTs(ms) {
+      if (!ms || ms <= 0) return '';
+      return new Date(ms).toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+      }).replace(/\//g, '-');
+    }
+
+    function fmtDwStateTiming(isOpen, sinceMs, exact) {
+      if (!sinceMs || sinceMs <= 0) return '';
+      const el = fmtDwElapsed(sinceMs), ts = fmtDwTs(sinceMs);
+      if (isOpen === false) return exact ? `${ts} 关闭 · 已关 ${el}` : `已关 ≥ ${el}，自 ${ts} 首次观测起`;
+      if (isOpen === true) return exact ? `${ts} 开启 · 已开 ${el}` : `自 ${ts} 持续正常 (${el})`;
+      return '';
+    }
+
+    function fmtMaintainTime(val) {
+      if (val === null || val === undefined || val === '') return '';
+      const s = String(val).trim();
+      if (!s || s === '0') return '';
+      if (/^\d{10,13}$/.test(s)) {
+        const ms = s.length === 10 ? Number(s) * 1000 : Number(s);
+        if (ms > 1500000000000) {
+          return new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+        }
+      }
+      return s;
+    }
+
+    function openRadarDwRouteDetail(idx) {
+      const r = _radarDwRouteLookup[idx];
+      if (!r) return;
+      const dlg = document.getElementById('dw-detail-dialog');
+      const flagTxt = (v, delayed) => v === true
+        ? `<span class="c-up">${delayed ? '开放（提现延迟）' : '开放'}</span>`
+        : v === false ? '<span class="c-down">暂停</span>' : '<span class="c-muted">无数据</span>';
+      const venueTitle = r.is_alpha ? 'Binance Alpha' : (r.venue_name || r.venue);
+      document.getElementById('dw-dlg-title').textContent = `${venueTitle} · ${r.chain || r.network} 充提明细`;
+      const depTiming = fmtDwStateTiming(r.deposit_open, r.deposit_status_since_ms || r.deposit_closed_since_ms, !!r.deposit_status_exact);
+      const wdTiming = fmtDwStateTiming(r.withdraw_open, r.withdraw_status_since_ms || r.withdraw_closed_since_ms, !!r.withdraw_status_exact);
+      const rows = [
+        ['交易所', esc(r.venue_name || r.venue) + (r.is_alpha ? ' <span class="dw-alpha-tag">Alpha 钱包</span>' : '')],
+        ['所属链 / 原始网络', `${esc(r.chain || '—')} / ${esc(r.network || '—')}`],
+        ['充值状态', flagTxt(r.deposit_open, false) + (depTiming ? ` <span class="c-muted">(${esc(depTiming)})</span>` : '')],
+        ['提现状态', flagTxt(r.withdraw_open, r.withdraw_delayed) + (wdTiming ? ` <span class="c-muted">(${esc(wdTiming)})</span>` : '')],
+        ...(r.is_alpha ? [['Alpha 充提规则', '<span class="c-muted">Binance Alpha 钱包与现货账户隔离，仅支持向链上/Web3 钱包充提，勿直接充入币安现货充值地址。</span>']] : [])
+      ];
+      const allEvents = [
+        ...(r.deposit_events || []).map(ev => ({ dir: '充值', ...ev })),
+        ...(r.withdraw_events || []).map(ev => ({ dir: '提现', ...ev }))
+      ].sort((a, b) => b.ts_ms - a.ts_ms).slice(0, 6);
+      if (allEvents.length) {
+        rows.push(['开关变更记录', allEvents.map(ev => {
+          const isReopen = ev.to === 'open';
+          return `<div>${esc(ev.dir)} <span class="${isReopen ? 'c-up' : 'c-down'}">${isReopen ? '暂停→开放' : '开放→暂停'}</span> · ${esc(fmtDwTs(ev.ts_ms))}（距今 ${esc(fmtDwElapsed(ev.ts_ms))}）</div>`;
+        }).join('')]);
+      }
+      if (r.contract) {
+        rows.push(['合约地址', `<span>${esc(r.contract)}</span> <button type="button" class="pill-btn-xs" style="padding:1px 6px;margin-left:6px;" data-copy-addr="${esc(r.contract)}">复制</button>`]);
+      }
+      if (r.withdraw_fee != null && r.withdraw_fee !== '') rows.push(['提币手续费', esc(String(r.withdraw_fee))]);
+      if (r.min_deposit != null && r.min_deposit !== '') rows.push(['最小充值额', esc(String(r.min_deposit))]);
+      if (r.min_withdraw != null && r.min_withdraw !== '') rows.push(['最小提现额', esc(String(r.min_withdraw))]);
+      if (r.confirmations != null && r.confirmations !== '') rows.push(['区块确认数', esc(String(r.confirmations))]);
+      const depM = fmtMaintainTime(r.deposit_maintain_end), wdM = fmtMaintainTime(r.withdraw_maintain_end);
+      if (depM) rows.push(['充值预计恢复', esc(depM)]);
+      if (wdM) rows.push(['提现预计恢复', esc(wdM)]);
+      if (!depM && !wdM && fmtMaintainTime(r.maintain_end)) rows.push(['预计维护结束', esc(fmtMaintainTime(r.maintain_end))]);
+      document.getElementById('dw-dlg-body').innerHTML = rows.map(([k, v]) => `<div class="dw-kv-row"><span class="dw-k">${k}</span><span class="dw-v">${v}</span></div>`).join('');
+      dlg.showModal();
+    }
+
+    function renderRadarDwMatrixBox(sym) {
+      const loading = Boolean(state.dwCoinLoading[sym]);
+      const status = state.dwCoinDetail[sym];
+      const head = `<div class="row-between" style="flex-wrap:wrap;gap:6px;">
+        <span style="font-size:12px;font-weight:700;color:#fbbf24;">
+          🚧 ${esc(sym)} 各交易所按链充提状态矩阵（直接复用 OI 巡检引擎 · 点击胶囊看合约地址与开关明细）
+        </span>
+        <button type="button" class="pill-btn-xs" data-refresh-dw="${esc(sym)}">${loading ? '⏳ 同步中...' : '🔄 刷新充提状态'}</button>
+      </div>`;
+      if (loading && !status) {
+        return `<div class="dw-matrix-box">${head}<div class="c-muted" style="margin-top:6px;font-size:12px;">正在读取 ${esc(sym)} 全网按链充提路由...</div></div>`;
+      }
+      if (!status) {
+        return `<div class="dw-matrix-box">${head}<div class="c-muted" style="margin-top:6px;font-size:12px;">点击「刷新充提状态」查看按链路由明细。</div></div>`;
+      }
+      const routes = status.routes || [];
+      _radarDwRouteLookup = routes;
+      const venueSet = new Set(['binance', 'bybit', 'bitget', 'mexc', 'gate', 'kucoin']);
+      if ((status.watcher || {}).okx_status === 'active') venueSet.add('okx');
+      const vLabels = { binance: 'Binance', okx: 'OKX', bybit: 'Bybit', bitget: 'Bitget', mexc: 'MEXC', gate: 'Gate', kucoin: 'KuCoin', htx: 'HTX' };
+      routes.forEach(r => { venueSet.add(r.venue); vLabels[r.venue] = r.venue_name || vLabels[r.venue] || r.venue; });
+      const columns = [...new Set(routes.map(r => r.chain || r.network))].sort((a, b) => a.localeCompare(b));
+      if (!columns.length) {
+        return `<div class="dw-matrix-box">${head}<div class="c-muted" style="margin-top:6px;font-size:12px;">该标的暂无链上现货充提通道（或属纯合约/股票/Pre-IPO标的）。</div></div>`;
+      }
+      const shortFlag = (val, delayed) => val === true
+        ? `<b class="c-up">${delayed ? '开(慢)' : '开'}</b>`
+        : val === false ? '<b class="c-down">停</b>' : '<span class="c-muted">—</span>';
+
+      const makeChip = (r, showNet) => {
+        const idx = routes.indexOf(r);
+        const alphaTag = r.is_alpha ? '<span class="dw-alpha-tag">Alpha</span>' : '';
+        const netTag = (!r.is_alpha && showNet) ? `<span class="dw-net">${esc(r.network)}</span>` : '';
+        const tip = [
+          `点击查看 ${r.is_alpha ? 'Binance Alpha' : (r.venue_name || r.venue)} ${r.network} 明细`,
+          r.contract ? `合约: ${r.contract}` : '',
+          r.withdraw_fee ? `提币费: ${r.withdraw_fee}` : ''
+        ].filter(Boolean).join(' | ');
+        return `<button type="button" class="dw-chip" data-radar-dw-idx="${idx}" title="${esc(tip)}">${alphaTag}${netTag}<span>充${shortFlag(r.deposit_open, false)}</span><span>提${shortFlag(r.withdraw_open, r.withdraw_delayed)}</span><span class="dw-ico" aria-hidden="true">ⓘ</span></button>`;
+      };
+
+      const theadHtml = `<tr><th scope="col">交易所</th>${columns.map(c => `<th scope="col">${esc(c)}</th>`).join('')}<th scope="col">钱包/上架说明</th></tr>`;
+      const tbodyHtml = [...venueSet].map(v => {
+        const vNote = status.venue_notes?.[v] || (routes.some(r => r.venue === v) ? '' : '现货未上架(仅合约或未收录)');
+        const dot = `<span style="color:${RADAR_VENUE_COLORS[v] || '#94a3b8'};">●</span> `;
+        const cells = columns.map(c => {
+          const matching = routes.filter(r => r.venue === v && (r.chain || r.network) === c);
+          if (!matching.length) return `<td><span class="c-muted">—</span></td>`;
+          const multi = matching.length > 1;
+          return `<td><div class="dw-cell-wrap">${matching.map(r => makeChip(r, multi || (r.network && r.network.toUpperCase() !== c.toUpperCase() && !r.network.toUpperCase().includes(c.toUpperCase()) && !['BEP20','ERC20','TRC20'].includes(r.network.toUpperCase())))).join('')}</div></td>`;
+        }).join('');
+        return `<tr><th scope="row">${dot}${esc(vLabels[v] || v)}</th>${cells}<td class="c-muted" style="font-size:11.5px;">${esc(vNote)}</td></tr>`;
+      }).join('');
+
+      const multiTip = columns.length >= 2
+        ? `<span class="tag-chain" style="margin-left:0;">多链标的 (${columns.length}链: ${esc(columns.join(' / '))})</span> `
+        : `<span class="tag-chain" style="margin-left:0;">单链 (${esc(columns[0])})</span> `;
+      return `<div class="dw-matrix-box">
+        ${head}
+        <div style="margin-top:5px;font-size:11.5px;" class="c-muted">${multiTip}共检出 ${routes.length} 条各所链路由，搬砖前请确认买卖两所处于同一列（同一条链且合约地址一致）。</div>
+        <div class="dw-matrix-wrap"><table class="dw-matrix-tbl"><thead>${theadHtml}</thead><tbody>${tbodyHtml}</tbody></table></div>
+      </div>`;
     }
 
     function getL2Overlay(sym, cat) {
@@ -2139,6 +2390,12 @@
         const netCls = (hasNet && r.netBps > 0) ? 'c-up' : 'c-muted';
         const b1000 = r.c.mult1000 ? `<span class="tag-1000">1000x</span>` : '';
         const bSpot = r.c.isStable ? `<span class="tag-1000" style="color:#38bdf8;border-color:rgba(56,189,248,0.4);">稳定币</span>` : '';
+        const dwSymMeta = state.dwSummary?.[r.c.sym]?._meta;
+        const bChain = (dwSymMeta && dwSymMeta.chains && dwSymMeta.chains.length)
+          ? (dwSymMeta.multiChain
+            ? `<span class="tag-chain" title="多链资产 (${esc(dwSymMeta.chains.join(', '))})，跨所充提需核对同链">${dwSymMeta.chainCount}链:${esc(dwSymMeta.chains.slice(0, 2).join('/'))}${dwSymMeta.chainCount > 2 ? '+' : ''}</span>`
+            : `<span class="tag-chain" style="opacity:0.75;">${esc(dwSymMeta.chains[0])}</span>`)
+          : '';
         const safeSym = esc(r.c.sym);
         const oiHref = `${SUBPATH_PREFIX}/#coin=${encodeURIComponent(r.c.sym)}`;
 
@@ -2146,7 +2403,7 @@
           <th scope="row">
             <button type="button" class="btn-star ${starred ? 'starred' : ''}" data-star-sym="${safeSym}" aria-label="${starred ? '移出观察池' : '加入观察池'}">${starred ? '★' : '☆'}</button>
             <span class="c-muted" aria-hidden="true" style="display:inline-block;width:12px;">${isExp ? '▾' : '▸'}</span>
-            <span>${safeSym}</span><span class="c-muted" style="font-weight:400;">/USDT</span>${b1000}${bSpot}
+            <span>${safeSym}</span><span class="c-muted" style="font-weight:400;">/USDT</span>${b1000}${bSpot}${bChain}
           </th>
           <td class="num ${chgCls}" data-label="24h涨跌">${r.chg >= 0 ? '+' : ''}${r.chg.toFixed(2)}%</td>`;
 
@@ -2237,11 +2494,7 @@
                   : (isB ? '<span class="c-up" style="font-weight:700;">买入腿</span>'
                     : (isS ? '<span class="c-warn" style="font-weight:700;">卖出腿</span>' : `<span class="c-muted">${esc(v.kind)}</span>`))));
             const dwV = state.dwSummary?.[r.c.sym]?.[v.id];
-            const dwTxt = dwV
-              ? (dwV.status === 'known'
-                ? `${dwV.anyDep ? '充开' : '充关'} / ${dwV.anyWd ? '提开' : '提关'}`
-                : (dwV.status === 'unconfigured' ? '待配Key' : '—'))
-              : (PERP_ONLY_VENUES.has(v.id) ? '链上永续' : '—');
+            const dwTxt = formatVenuePerChainSummary(dwV, v.id);
             return `<div class="detail-card ${bdr}" style="${isExcl || isBadQual ? 'opacity:0.65;' : ''}">
               <div class="row-between"><strong>${esc(v.name)}</strong>${tag}</div>
               <div class="mono c-muted" style="font-size:11px;margin:3px 0;">原代码: ${esc(q.code)}${USDC_QUOTE_VENUES.has(v.id) ? ' (已折USDT)' : ''}</div>
@@ -2254,12 +2507,14 @@
                 const ivTag = Number.isFinite(q.fundingIntervalH) && q.fundingIntervalH > 0 && Math.abs(q.fundingIntervalH - 8) > 0.1 ? ` (${q.fundingIntervalH}h)` : '';
                 return (f8 >= 0 ? '+' : '') + f8.toFixed(4) + '%' + ivTag;
               })()}</span></div>
-              <div class="row-between mono"><span>充提状态:</span><span>${esc(dwTxt)}</span></div>
+              <div class="row-between mono" style="gap:6px;"><span style="flex-shrink:0;">分链充提:</span><span style="text-align:right;overflow-wrap:anywhere;">${esc(dwTxt)}</span></div>
             </div>`;
           }).join('');
+          const dwMatrixHtml = renderRadarDwMatrixBox(r.c.sym);
           tr += `<tr>
             <td colspan="${colSpan}" style="background:#0d1526;padding:13px 15px;white-space:normal;">
               ${l2StripHtml}
+              ${dwMatrixHtml}
               <div class="detail-grid">${cards}</div>
             </td>
           </tr>`;
@@ -2550,6 +2805,30 @@
         return;
       }
 
+      const dwChipBtn = t.closest('.dw-chip[data-radar-dw-idx]');
+      if (dwChipBtn) {
+        e.stopPropagation();
+        openRadarDwRouteDetail(Number(dwChipBtn.dataset.radarDwIdx));
+        return;
+      }
+
+      const copyAddrBtn = t.closest('[data-copy-addr]');
+      if (copyAddrBtn) {
+        e.stopPropagation();
+        navigator.clipboard?.writeText(copyAddrBtn.dataset.copyAddr || '').then(() => {
+          copyAddrBtn.textContent = '已复制✓';
+          setTimeout(() => { copyAddrBtn.textContent = '复制'; }, 1200);
+        });
+        return;
+      }
+
+      const refreshDwBtn = t.closest('[data-refresh-dw]');
+      if (refreshDwBtn) {
+        e.stopPropagation();
+        fetchCoinDwDetail(refreshDwBtn.dataset.refreshDw, true);
+        return;
+      }
+
       const refreshL2Btn = t.closest('[data-refresh-l2]');
       if (refreshL2Btn) {
         e.stopPropagation();
@@ -2593,6 +2872,7 @@
           state.focusSym = sym;
           document.getElementById('sync-coin-label').textContent = sym;
           fetchL2Check(sym, state.cat, false);
+          fetchCoinDwDetail(sym, false);
         }
         renderTable1(0);
         renderTable2();
@@ -2801,6 +3081,10 @@
     document.getElementById('open-feishu-cfg').addEventListener('click', openFeishuConfigModal);
 
     // Minimalist Account VIP Fee Schedule Dialog Logic (No Op-Key Lock)
+    const dwDetailDlg = document.getElementById('dw-detail-dialog');
+    attachLightDismissFallback(dwDetailDlg);
+    document.getElementById('dw-dlg-close').addEventListener('click', () => dwDetailDlg.close());
+
     const vipDlg = document.getElementById('vip-fee-dialog');
     const vipForm = document.getElementById('vip-fee-form');
     attachLightDismissFallback(vipDlg);
