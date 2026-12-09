@@ -2479,7 +2479,8 @@ def _fetch_gate(proxy_url: str | None) -> dict[str, Any]:
                 pass
         gate_fi_map = _STATIC_MULT_CACHE.get("gate_funding_interval") or {}
 
-        fut_list = c.get("https://api.gateio.ws/api/v4/futures/usdt/tickers").json() or []
+        fut_list = c.get("https://api.gateio.ws/api/v4/futures/usdt/tickers", timeout=2.5).json() or []
+        now_ms = int(time.time() * 1000)
         for it in fut_list:
             con = str(it.get("contract") or "")
             if not con.endswith("_USDT"):
@@ -2547,44 +2548,52 @@ def _fetch_gate(proxy_url: str | None) -> dict[str, Any]:
                 mult,
             )
 
-        try:
-            sp_list = c.get("https://api.gateio.ws/api/v4/spot/tickers", timeout=4.0).json() or []
-            for it in sp_list:
-                cp_id = str(it.get("currency_pair") or "")
-                if not cp_id.endswith("_USDT"):
-                    continue
-                last_raw = _f(it.get("last"))
-                qv = _f(it.get("quote_volume"))
-                if last_raw <= 0 or qv <= 1000:
-                    continue
-                base = cp_id[:-5].upper()
-                bid_orig = _f(it.get("highest_bid"))
-                ask_orig = _f(it.get("lowest_ask"))
-                has_real_bbo = bid_orig > 0 and ask_orig > 0
-                bid_raw = bid_orig if bid_orig > 0 else last_raw
-                ask_raw = ask_orig if ask_orig > 0 else last_raw
-                q_qual, q_reason = _evaluate_quote_quality(
-                    vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
-                    source_trade_ms=0, now_ms=now_ms,
-                )
-                spot[base] = {
-                    "code": cp_id,
-                    "last": last_raw,
-                    "bid": bid_raw,
-                    "ask": ask_raw,
-                    "bidDepthU": 25_000.0,
-                    "askDepthU": 25_000.0,
-                    "vol24hU": qv,
-                    "oiU": 0.0,
-                    "fundingPct": 0.0,
-                    "chgPct": _f(it.get("change_percentage")),
-                    "fetchedAtMs": now_ms,
-                    "hasRealBbo": has_real_bbo,
-                    "quoteQuality": q_qual,
-                    "quoteQualityReason": q_reason,
-                }
-        except Exception:
-            pass
+        need_gate_spot = (time.time() - float(_STATIC_MULT_CACHE.get("gate_spot_ts", 0.0))) >= 3.0 or not _STATIC_MULT_CACHE.get("gate_spot_dict")
+        if need_gate_spot:
+            try:
+                sp_list = c.get("https://api.gateio.ws/api/v4/spot/tickers", timeout=3.5).json() or []
+                sp_now_ms = int(time.time() * 1000)
+                for it in sp_list:
+                    cp_id = str(it.get("currency_pair") or "")
+                    if not cp_id.endswith("_USDT"):
+                        continue
+                    last_raw = _f(it.get("last"))
+                    qv = _f(it.get("quote_volume"))
+                    if last_raw <= 0 or qv <= 1000:
+                        continue
+                    base = cp_id[:-5].upper()
+                    bid_orig = _f(it.get("highest_bid"))
+                    ask_orig = _f(it.get("lowest_ask"))
+                    has_real_bbo = bid_orig > 0 and ask_orig > 0
+                    bid_raw = bid_orig if bid_orig > 0 else last_raw
+                    ask_raw = ask_orig if ask_orig > 0 else last_raw
+                    q_qual, q_reason = _evaluate_quote_quality(
+                        vol_24h_u=qv, has_real_bbo=has_real_bbo, require_bbo=True,
+                        source_trade_ms=0, now_ms=sp_now_ms,
+                    )
+                    spot[base] = {
+                        "code": cp_id,
+                        "last": last_raw,
+                        "bid": bid_raw,
+                        "ask": ask_raw,
+                        "bidDepthU": 25_000.0,
+                        "askDepthU": 25_000.0,
+                        "vol24hU": qv,
+                        "oiU": 0.0,
+                        "fundingPct": 0.0,
+                        "chgPct": _f(it.get("change_percentage")),
+                        "fetchedAtMs": sp_now_ms,
+                        "hasRealBbo": has_real_bbo,
+                        "quoteQuality": q_qual,
+                        "quoteQualityReason": q_reason,
+                    }
+                if spot:
+                    _STATIC_MULT_CACHE["gate_spot_dict"] = spot
+                    _STATIC_MULT_CACHE["gate_spot_ts"] = time.time()
+            except Exception:
+                pass
+        if not spot:
+            spot = dict(_STATIC_MULT_CACHE.get("gate_spot_dict") or {})
     return {"venue": "gate", "perp": perp, "spot": spot, "totals": {"vol24hU": tot_vol, "oiU": tot_oi, "pairs": pairs}}
 
 
@@ -4120,9 +4129,9 @@ def _refresh_radar_once_unlocked() -> None:
         _fetch_mexc,
         _fetch_hyperliquid,
         _fetch_aster,
+        _fetch_gate,
     ]
     secondary_fetchers = [
-        _fetch_gate,
         _fetch_kucoin,
         _fetch_bingx,
         _fetch_htx,

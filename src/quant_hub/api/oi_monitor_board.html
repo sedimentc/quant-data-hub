@@ -2996,7 +2996,7 @@
       state._syncedDetailCache = state._syncedDetailCache || {};
       const _symKey = d.sym || '';
       const _pAll = (d.venues_perp || []).filter(v => v && v.last > 0 && Number.isFinite(v.fetched_at_ms) && v.fetched_at_ms > 0);
-      const _primSet = new Set(['binance', 'okx', 'bybit', 'bitget', 'mexc', 'hyperliquid', 'aster']);
+      const _primSet = new Set(['binance', 'okx', 'bybit', 'bitget', 'mexc', 'hyperliquid', 'aster', 'gate']);
       const _primTimes = _pAll.filter(v => _primSet.has(v.venue)).map(v => v.fetched_at_ms);
       const _syncTimes = _primTimes.length >= 2 ? _primTimes : _pAll.map(v => v.fetched_at_ms);
       const _skewMs = _syncTimes.length >= 2 ? (Math.max(..._syncTimes) - Math.min(..._syncTimes)) : 0;
@@ -3171,12 +3171,15 @@
         const fCls = !hasF ? 'c-muted' : (fNum > 0.05 ? 'c-warn' : (fNum < -0.05 ? 'c-up' : 'c-muted'));
         const cd = fmtCountdown(v.next_funding_ms);
         const isBadQual = v.quote_quality && v.quote_quality !== 'ok';
-        const srcTimeStr = v.source_trade_ms
-          ? '成交 ' + new Date(v.source_trade_ms).toLocaleTimeString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'})
-          : '采集 ' + new Date(v.fetched_at_ms || v.quote_time_ms || Date.now()).toLocaleTimeString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'});
+        const fetchMs = v.fetched_at_ms || v.quote_time_ms || 0;
+        const srcTimeStr = fetchMs
+          ? '采集 ' + new Date(fetchMs).toLocaleTimeString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'})
+          : (v.source_trade_ms
+            ? '成交 ' + new Date(v.source_trade_ms).toLocaleTimeString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'})
+            : '采集 —');
         const timeTitle = [
-          v.source_trade_ms ? '源端成交时间: ' + new Date(v.source_trade_ms).toLocaleString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'}) : '',
           v.fetched_at_ms ? '采集时间: ' + new Date(v.fetched_at_ms).toLocaleString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'}) : '',
+          v.source_trade_ms ? '源端成交时间: ' + new Date(v.source_trade_ms).toLocaleString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'}) : '',
           v.oi_fetched_at_ms ? 'OI时间: ' + new Date(v.oi_fetched_at_ms).toLocaleString('zh-CN', {hour12:false, timeZone:'Asia/Shanghai'}) : '',
         ].filter(Boolean).join(' | ');
         const qBadge = isBadQual
