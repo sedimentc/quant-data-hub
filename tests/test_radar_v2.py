@@ -133,7 +133,30 @@ def test_l2_vwap_penetration_math() -> None:
     bp = eval_res["best_pair"]
     assert bp and bp["buyVenue"] == "binance" and bp["sellVenue"] == "bitget", bp
     assert 150.0 <= bp["grossBps"] <= 200.0, bp
-    print("[PASS] test_l2_vwap_penetration_math (+ assetMismatch L2 isolation)")
+
+    # On-chain honeypot/dust/unverified pool filtering (SOPH Arbitrum/Polygon & BTW Eth fake 206x pool)
+    from quant_hub.api import oi_monitor as om
+    mock_soph_meta = {
+        "chains": [
+            {"chain_id": "ethereum", "label": "Ethereum (ERC20)", "contract": "0x6b7774cb12ed7573a7586e7d0e62a2a563ddd3f0", "cex_verified": True, "chain_price": 0.00067, "chain_liquidity": 853.0, "chain_vol_24h": 556.0, "chain_holders": 4687, "supply_source": "Binance Web3"},
+            {"chain_id": "arbitrum", "label": "Arbitrum One", "contract": "0x31dba3c96481fde3cd81c2aaf51f2d8bf618c742", "cex_verified": False, "chain_price": 0.001145, "chain_liquidity": 319.0, "chain_vol_24h": 0.0, "chain_holders": 0, "supply_source": "Binance Web3"},
+            {"chain_id": "polygon", "label": "Polygon", "contract": "0xeb971fd26783f32694dbb392dd7289de23109148", "cex_verified": False, "chain_price": 0.000367, "chain_liquidity": 13.6, "chain_vol_24h": 0.0, "chain_holders": 0, "supply_source": "Binance Web3"},
+        ]
+    }
+    mock_btw_meta = {
+        "chains": [
+            {"chain_id": "bsc", "label": "BNB Smart Chain (BSC)", "contract": "0x444045b0ee1ee319a660a5e3d604ca0ffa35acaa", "cex_verified": True, "chain_price": 4.18, "chain_liquidity": 4_893_233.0, "chain_vol_24h": 1_613_481.0, "chain_holders": 9000, "supply_source": "Binance Web3"},
+            {"chain_id": "ethereum", "label": "Ethereum (ERC20)", "contract": "0x3a63de3572c60000000000000000000000000001", "cex_verified": False, "chain_price": 861.51, "chain_liquidity": 624.0, "chain_vol_24h": 0.0, "chain_holders": 59, "supply_source": "Binance Web3"},
+        ]
+    }
+    with patch("quant_hub.api.oi_monitor._get_binance_alpha_catalog", return_value={}), \
+         patch("quant_hub.api.oi_monitor._make_client", side_effect=RuntimeError("offline")):
+        soph_rows = om.get_coin_onchain_quotes("SOPH", fair_px=0.00067, chain_meta=mock_soph_meta, force=True)
+        assert soph_rows == [], f"SOPH dust/unverified pools must be filtered out: {soph_rows}"
+        btw_rows = om.get_coin_onchain_quotes("BTW", fair_px=4.18, chain_meta=mock_btw_meta, force=True)
+        assert len(btw_rows) == 1 and btw_rows[0]["chain"] == "BSC" and btw_rows[0]["cex_verified"] is True, btw_rows
+
+    print("[PASS] test_l2_vwap_penetration_math (+ assetMismatch L2 + on-chain honeypot/dust filter)")
 
 
 def test_bybit_dw_hook_and_transfer_matcher() -> None:

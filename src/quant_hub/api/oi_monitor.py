@@ -164,6 +164,7 @@ _ALPHA_QUOTES_LOCK = threading.Lock()
 _ALPHA_QUOTES_BY_SYM: dict[str, list[dict[str, Any]]] = {}
 _ALPHA_QUOTES_TS: float = 0.0
 _ONCHAIN_QUOTES_CACHE = _TTLLRUCache(maxsize=128)
+_WEB3_AUDIT_CACHE = _TTLLRUCache(maxsize=256)
 _OVERVIEW_RESP_CACHE = _TTLLRUCache(maxsize=32)
 
 # Bounded single-worker on-demand 8h backfill queue (replaces raw thread-per-request, N9)
@@ -1207,6 +1208,139 @@ def _query_solana_mint_supply(addr: str) -> float | None:
         return None
 
 
+def _norm_chain_id_key(chain_raw: str) -> str:
+    ck = str(chain_raw or "").lower().strip()
+    if not ck or ck == "unknown":
+        return ""
+    if "binance-smart-chain" in ck or "bnb smart chain" in ck or ck in ("bsc", "bep20", "56"):
+        return "bsc"
+    if "the-open-network" in ck or ck in ("ton", "ct_607") or "toncoin" in ck:
+        return "ton"
+    if ck in ("ethereum", "eth", "erc20", "1"):
+        return "ethereum"
+    if "solana" in ck or ck in ("sol", "ct_501"):
+        return "solana"
+    if "arbitrum" in ck or ck == "42161":
+        return "arbitrum"
+    if ck in ("base", "8453"):
+        return "base"
+    if "optimis" in ck or ck == "10":
+        return "optimism"
+    if "polygon" in ck or ck == "137":
+        return "polygon"
+    if "avalanche" in ck or ck in ("avax", "43114"):
+        return "avalanche"
+    if "sui" in ck:
+        return "sui"
+    if "tron" in ck or ck in ("trx", "trc20"):
+        return "tron"
+    return ck
+
+
+def _extract_cex_official_contracts(sym_u: str) -> dict[str, set[str]]:
+    """Collect authoritative per-chain token contract addresses from CEX official deposit/withdraw catalogs & Binance Alpha."""
+    out: dict[str, set[str]] = {}
+
+    def _add_addr(chain_raw: str, addr_raw: str) -> None:
+        cid = _norm_chain_id_key(chain_raw)
+        addr_l = _norm_contract_addr(addr_raw).lower()
+        if not cid or not addr_l or addr_l in _NATIVE_PLACEHOLDER_ADDRS:
+            return
+        if addr_l == "0x0000000000000000000000000000000000000000":
+            return
+        out.setdefault(cid, set()).add(addr_l)
+
+    with _DW_LOCK:
+        bulk_sym = dict(_DW_BULK.get(sym_u) or {})
+    for _venue, rows in bulk_sym.items():
+        for r in (rows or []):
+            if isinstance(r, dict) and r.get("contract"):
+                _add_addr(_dw_chain(r), str(r.get("contract") or ""))
+
+    single_cached = _DW_SINGLE_CACHE.peek(sym_u)
+    if isinstance(single_cached, dict):
+        for r in (single_cached.get("routes") or []):
+            if isinstance(r, dict) and r.get("contract"):
+                _add_addr(str(r.get("chain") or _dw_chain(r)), str(r.get("contract") or ""))
+
+    with _ALPHA_QUOTES_LOCK:
+        alpha_items = list(_ALPHA_QUOTES_BY_SYM.get(sym_u) or [])
+    for it in alpha_items:
+        if isinstance(it, dict) and it.get("contractAddress"):
+            _add_addr(str(it.get("chainName") or it.get("chainId") or ""), str(it.get("contractAddress") or ""))
+
+    return out
+
+
+def _check_web3_token_security(chain_id_key: str, contract: str) -> dict[str, Any]:
+    """Query Binance Web3 security audit API (cached 6h) to reject honeypot / high-risk / high-tax contracts."""
+    cid = _norm_chain_id_key(chain_id_key)
+    addr_l = _norm_contract_addr(contract).lower()
+    w3_cid = BINANCE_WEB3_CHAIN_ID.get(cid)
+    if not w3_cid or not addr_l or addr_l in _NATIVE_PLACEHOLDER_ADDRS:
+        return {"checked": False, "is_risky": False, "reason": ""}
+
+    cache_key = f"{cid}:{addr_l}"
+    cached = _WEB3_AUDIT_CACHE.peek(cache_key)
+    if cached is not None:
+        return cached
+
+    res = {"checked": False, "is_risky": False, "reason": "", "risk_level": ""}
+    try:
+        with _make_client(get_settings().crypto_proxy_url, timeout=3.8) as c:
+            r = c.post(
+                "https://web3.binance.com/bapi/defi/v1/public/wallet-direct/security/token/audit",
+                json={"binanceChainId": w3_cid, "contractAddress": contract, "requestId": f"qdh-{cid}-{addr_l[:10]}"},
+                headers={"source": "agent"},
+            )
+            if r.status_code == 200:
+                d = (r.json() or {}).get("data") or {}
+                if d.get("hasResult"):
+                    res["checked"] = True
+                    lvl_enum = str(d.get("riskLevelEnum") or "").upper()
+                    lvl_num = int(_f(d.get("riskLevel")))
+                    res["risk_level"] = lvl_enum
+                    buy_tax = _f(d.get("buyTax"))
+                    sell_tax = _f(d.get("sellTax"))
+                    bad_hits: list[str] = []
+                    for grp in (d.get("riskItems") or []):
+                        for det in (grp.get("details") or []):
+                            if not det.get("isHit"):
+                                continue
+                            title = str(det.get("title") or "")
+                            desc = str(det.get("description") or "")
+                            hay = f"{title} {desc}".lower()
+                            if any(
+                                kw in hay
+                                for kw in (
+                                    "honeypot",
+                                    "cannot sell",
+                                    "unable to sell",
+                                    "scam",
+                                    "rug",
+                                    "fake",
+                                    "pause transfer",
+                                    "trading cooldown",
+                                    "blacklist",
+                                    "cannot buy",
+                                )
+                            ):
+                                bad_hits.append(title or "honeypot_risk")
+                    if lvl_enum == "HIGH" or lvl_num >= 3:
+                        res["is_risky"] = True
+                        res["reason"] = f"Web3高危合约({lvl_enum or lvl_num})"
+                    elif bad_hits:
+                        res["is_risky"] = True
+                        res["reason"] = f"疑似貔貅/受限合约({bad_hits[0][:32]})"
+                    elif sell_tax > 10.0 or buy_tax > 10.0:
+                        res["is_risky"] = True
+                        res["reason"] = f"高滑点税合约(买{buy_tax:.1f}%/卖{sell_tax:.1f}%)"
+    except Exception:
+        pass
+    _WEB3_AUDIT_CACHE.set(cache_key, res, ttl=21600.0 if res["checked"] else 600.0)
+    return res
+
+
 def _query_binance_web3_chain(chain_id_key: str, contract: str) -> dict[str, Any] | None:
     """Query Binance Web3 public token dynamic info (per-chain totalSupply, circulatingSupply, DEX price, vol, liq, holdings)."""
     w3_cid = BINANCE_WEB3_CHAIN_ID.get(chain_id_key)
@@ -1318,35 +1452,29 @@ def get_coin_chain_supply(
 
     deprecated_chains: list[dict[str, Any]] = []
     seen_deprecated: set[tuple[str, str]] = set()
+    cex_official = _extract_cex_official_contracts(sym_u)
+    rejected_contracts: list[dict[str, str]] = []
 
-    def _add_chain(chain_key: str, label: str, address: str, explorer: str = "") -> None:
+    def _add_chain(chain_key: str, label: str, address: str, explorer: str = "", source: str = "") -> None:
         ck = chain_key.lower().strip()
         if not address or ck in ("", "unknown"):
             return
-        norm = ck
-        if "binance-smart-chain" in ck or "bnb smart chain" in ck or ck in ("bsc", "bep20", "56"):
-            norm = "bsc"
+        norm = _norm_chain_id_key(ck)
+        if norm == "bsc":
             label = "BNB Smart Chain (BSC)"
-        elif "the-open-network" in ck or ck in ("ton", "ct_607") or "toncoin" in ck:
-            norm = "ton"
+        elif norm == "ton":
             label = "TON (The Open Network)"
-        elif ck in ("ethereum", "eth", "erc20", "1"):
-            norm = "ethereum"
+        elif norm == "ethereum":
             label = "Ethereum (ERC20)"
-        elif "solana" in ck or ck in ("sol", "ct_501"):
-            norm = "solana"
+        elif norm == "solana":
             label = "Solana (SPL)"
-        elif "arbitrum" in ck or ck == "42161":
-            norm = "arbitrum"
+        elif norm == "arbitrum":
             label = "Arbitrum One"
-        elif ck in ("base", "8453"):
-            norm = "base"
+        elif norm == "base":
             label = "Base"
-        elif "optimis" in ck or ck == "10":
-            norm = "optimism"
+        elif norm == "optimism":
             label = "Optimism"
-        elif "polygon" in ck or ck == "137":
-            norm = "polygon"
+        elif norm == "polygon":
             label = "Polygon"
 
         addr_l = _norm_contract_addr(address).lower()
@@ -1383,6 +1511,13 @@ def get_coin_chain_supply(
                 return
 
         is_native_ph = addr_l in _NATIVE_PLACEHOLDER_ADDRS
+        cex_addrs_for_chain = cex_official.get(norm) or set()
+        if not is_native_ph and cex_addrs_for_chain and addr_l not in cex_addrs_for_chain:
+            # Official CEX deposit/withdraw contract on this chain takes precedence over conflicting CMC/CG entries
+            rejected_contracts.append({"chain": norm, "contract": address, "reason": "conflict_with_cex_official"})
+            return
+
+        is_cex_verified = bool((not is_native_ph) and (addr_l in cex_addrs_for_chain or source in ("cex_dw", "binance_alpha")))
         if norm not in chains:
             chains[norm] = {
                 "chain_id": norm,
@@ -1399,16 +1534,26 @@ def get_coin_chain_supply(
                 "supply_share_basis": "native_placeholder" if is_native_ph else "",
                 "supply_source": "ERC-7528 原生占位符" if is_native_ph else "",
                 "is_native_placeholder": is_native_ph,
+                "cex_verified": is_cex_verified,
             }
+        elif is_cex_verified:
+            chains[norm]["cex_verified"] = True
+            if explorer and not chains[norm].get("explorer_url"):
+                chains[norm]["explorer_url"] = explorer
+
+    # Pre-seed authoritative CEX official deposit/withdraw contracts first so CMC/CG cannot override them
+    for off_cid, off_addrs in cex_official.items():
+        for off_addr in sorted(off_addrs):
+            _add_chain(off_cid, off_cid, off_addr, source="cex_dw")
 
     # Pre-seed active replacement contracts for known migrated assets (e.g. ACE BSC migration)
     for (dep_sym, dep_chain, _dep_addr), dep_meta in _DEPRECATED_CONTRACTS.items():
         if dep_sym == sym_u and dep_meta.get("replacement"):
-            _add_chain(dep_chain, dep_chain, dep_meta["replacement"])
+            _add_chain(dep_chain, dep_chain, dep_meta["replacement"], source="cex_dw")
 
     # Pre-seed from Binance Alpha contracts if present
     for ac in base_info.get("alpha_chains") or []:
-        _add_chain(str(ac.get("chain_name") or ac.get("chain_id") or ""), str(ac.get("chain_name") or ""), str(ac.get("contract") or ""))
+        _add_chain(str(ac.get("chain_name") or ac.get("chain_id") or ""), str(ac.get("chain_name") or ""), str(ac.get("contract") or ""), source="binance_alpha")
 
     with _make_client(get_settings().crypto_proxy_url, timeout=10.0) as c:
         # 1. CMC detail by cmcUniqueId (exact) or slug -> platforms + fresh statistics
@@ -1462,12 +1607,31 @@ def get_coin_chain_supply(
                 )
                 if cr.status_code == 200:
                     cj = cr.json() or {}
-                    md = cj.get("market_data") or {}
-                    cg_circ = _f(md.get("circulating_supply"))
-                    cg_total = _f(md.get("total_supply"))
-                    for ck, caddr in (cj.get("platforms") or {}).items():
-                        if caddr:
-                            _add_chain(ck, ck, str(caddr))
+                    cg_platforms = cj.get("platforms") or {}
+                    # Guard against CoinGecko namesake symbol collisions: verify slug/name or shared contract before merging
+                    existing_addrs = {
+                        _norm_contract_addr(str(c_it.get("contract") or "")).lower()
+                        for c_it in chains.values()
+                        if c_it.get("contract") and not c_it.get("is_native_placeholder")
+                    }
+                    cg_addrs = {_norm_contract_addr(str(a)).lower() for a in cg_platforms.values() if a}
+                    slug_norm = re.sub(r"[^a-z0-9]", "", slug.lower())
+                    cg_id_norm = re.sub(r"[^a-z0-9]", "", cg_id.lower())
+                    cg_name_norm = re.sub(r"[^a-z0-9]", "", str(cj.get("name") or "").lower())
+                    cmc_name_norm = re.sub(r"[^a-z0-9]", "", coin_name.lower())
+                    shared_addr = bool(existing_addrs and cg_addrs and (existing_addrs & cg_addrs))
+                    name_match = bool(
+                        (slug_norm and (slug_norm in cg_id_norm or cg_id_norm in slug_norm))
+                        or (cmc_name_norm and cg_name_norm and (cmc_name_norm in cg_name_norm or cg_name_norm in cmc_name_norm))
+                    )
+                    cg_identity_ok = (not existing_addrs and not slug_norm) or shared_addr or name_match
+                    if cg_identity_ok:
+                        md = cj.get("market_data") or {}
+                        cg_circ = _f(md.get("circulating_supply"))
+                        cg_total = _f(md.get("total_supply"))
+                        for ck, caddr in cg_platforms.items():
+                            if caddr:
+                                _add_chain(ck, ck, str(caddr), source="coingecko")
         except Exception as exc:
             logger.debug("CoinGecko detail %s error: %s", sym_u, exc)
 
@@ -1647,12 +1811,37 @@ def get_coin_onchain_quotes(
         return out_cached
 
     cm_chains = (chain_meta or {}).get("chains") or []
-    known_addrs: set[str] = {str(c.get("contract") or "").strip().lower() for c in cm_chains if c.get("contract")}
-    probe_addrs: list[tuple[str, str]] = [
-        (str(c.get("chain_id") or "").lower(), str(c.get("contract") or "").strip())
-        for c in cm_chains
-        if str(c.get("contract") or "").strip()
-    ]
+    cex_official_by_chain = _extract_cex_official_contracts(sym_u)
+    cex_verified_addrs: set[str] = set()
+    for _cid_o, _aset in cex_official_by_chain.items():
+        cex_verified_addrs.update(_aset)
+    for c in cm_chains:
+        if c.get("cex_verified") and c.get("contract") and not c.get("deprecated") and not c.get("is_native_placeholder"):
+            cex_verified_addrs.add(_norm_contract_addr(str(c.get("contract") or "")).lower())
+    if sym_u in _CANONICAL_WRAPPED_ADDRS:
+        for _w_cid, _w_addr in _CANONICAL_WRAPPED_ADDRS[sym_u]:
+            cex_verified_addrs.add(_norm_contract_addr(_w_addr).lower())
+
+    known_addrs: set[str] = set(cex_verified_addrs)
+    probe_verified: list[tuple[str, str]] = []
+    probe_unverified: list[tuple[str, str]] = []
+    for c in cm_chains:
+        if c.get("deprecated") or c.get("is_native_placeholder"):
+            continue
+        addr_raw = str(c.get("contract") or "").strip()
+        if not addr_raw:
+            continue
+        cid_l = _norm_chain_id_key(str(c.get("chain_id") or ""))
+        addr_l = _norm_contract_addr(addr_raw).lower()
+        known_addrs.add(addr_l)
+        if addr_l in cex_verified_addrs or c.get("cex_verified"):
+            probe_verified.append((cid_l, addr_raw))
+        else:
+            probe_unverified.append((cid_l, addr_raw))
+    for _cid_o, _aset in cex_official_by_chain.items():
+        for _oa in sorted(_aset):
+            probe_verified.append((_cid_o, _oa))
+    probe_addrs: list[tuple[str, str]] = probe_verified + probe_unverified
     if not probe_addrs and sym_u in _CANONICAL_WRAPPED_ADDRS:
         probe_addrs = list(_CANONICAL_WRAPPED_ADDRS[sym_u])
 
@@ -1668,24 +1857,29 @@ def get_coin_onchain_quotes(
         addr = str(it.get("contractAddress") or "").strip()
         if px <= 0:
             continue
-        addr_match = bool(addr and addr.lower() in known_addrs)
-        px_ok = (fair_px <= 0) or (0.12 <= (px / fair_px) <= 8.5)
+        addr_l = _norm_contract_addr(addr).lower()
+        addr_match = bool(addr_l and addr_l in known_addrs)
+        px_ok = (fair_px <= 0) or (0.35 <= (px / fair_px) <= 2.85)
         if not addr_match and not px_ok:
             continue
         cid_raw = str(it.get("chainName") or it.get("chainId") or "").strip()
         chain_lbl = _CHAIN_PRETTY_NAMES.get(cid_raw.lower(), cid_raw.upper() or "On-Chain")
         alpha_id = str(it.get("alphaId") or "").strip()
         chain_slug = "bsc" if cid_raw.lower() in ("bsc", "56") else (cid_raw.lower() if cid_raw else "bsc")
-        if addr and addr.lower() not in known_addrs:
-            probe_addrs.append((chain_slug, addr))
-            known_addrs.add(addr.lower())
+        if addr_l:
+            cex_verified_addrs.add(addr_l)
+            if addr_l not in known_addrs:
+                probe_addrs.insert(0, (chain_slug, addr))
+                known_addrs.add(addr_l)
         valid_alphas.append((it, addr, chain_lbl, alpha_id, chain_slug))
 
-    # 2. Deduplicate up to 4 contract addresses for DexScreener + fetch Alpha live ticker in parallel
+    has_cex_official = bool(cex_verified_addrs)
+
+    # 2. Deduplicate up to 4 contract addresses (prioritizing CEX-verified official contracts!) for DexScreener
     dedup_addrs: list[tuple[str, str]] = []
     seen_addr_l: set[str] = set()
     for cid, addr in probe_addrs:
-        al = addr.lower()
+        al = _norm_contract_addr(addr).lower()
         if al and al not in seen_addr_l:
             seen_addr_l.add(al)
             dedup_addrs.append((cid, addr))
@@ -1719,26 +1913,37 @@ def get_coin_onchain_quotes(
                     px = _f(p.get("priceUsd"))
                     if px <= 0:
                         continue
-                    if fair_px > 0 and not (0.05 <= (px / fair_px) <= 20.0):
+                    if fair_px > 0 and not (0.35 <= (px / fair_px) <= 2.85):
                         continue
                     liq_obj = p.get("liquidity") or {}
                     liq = _f(liq_obj.get("usd"))
                     base_res = _f(liq_obj.get("base"))
                     quote_res = _f(liq_obj.get("quote"))
                     vol = _f((p.get("volume") or {}).get("h24"))
-                    if liq < 10_000 or vol < 1_000:
-                        continue
+                    ch_id = _norm_chain_id_key(str(p.get("chainId") or cid_hint or ""))
+                    addr_l = _norm_contract_addr(addr).lower()
+                    is_verified = (addr_l in cex_verified_addrs) or (addr_l in (cex_official_by_chain.get(ch_id) or set()))
+                    if has_cex_official and not is_verified:
+                        # Unverified bridged/third-party chain when CEX official contracts exist: require deep real pool + security pass
+                        if liq < 50_000 or vol < 10_000:
+                            continue
+                        if _check_web3_token_security(ch_id, addr).get("is_risky"):
+                            continue
+                    else:
+                        if liq < 10_000 or vol < 1_000:
+                            continue
+                        if not is_verified and _check_web3_token_security(ch_id, addr).get("is_risky"):
+                            continue
                     base_tok = p.get("baseToken") or {}
                     quote_tok = p.get("quoteToken") or {}
-                    base_addr = str(base_tok.get("address") or "").strip().lower()
-                    if base_addr and base_addr != addr.lower():
+                    base_addr = _norm_contract_addr(str(base_tok.get("address") or "")).lower()
+                    if base_addr and base_addr != addr_l:
                         continue
                     dex_id = str(p.get("dexId") or "dex").lower()
                     labels = [str(lb).upper() for lb in (p.get("labels") or []) if lb]
                     pretty_dex = _DEX_PRETTY_NAMES.get(dex_id, dex_id.replace("-", " ").title())
                     if labels and labels[0] not in pretty_dex.upper():
                         pretty_dex = f"{pretty_dex} {labels[0]}"
-                    ch_id = str(p.get("chainId") or cid_hint or "").lower()
                     chain_lbl = _CHAIN_PRETTY_NAMES.get(ch_id, ch_id.upper() or "On-Chain")
                     quote_sym = str(quote_tok.get("symbol") or "USD")
                     pair_lbl = f"{base_tok.get('symbol') or sym_u}/{quote_sym}"
@@ -1748,6 +1953,7 @@ def get_coin_onchain_quotes(
                             "platform": pretty_dex,
                             "is_alpha": False,
                             "is_realtime": True,
+                            "cex_verified": is_verified,
                             "updated_at_ms": ts_now_ms,
                             "chain": chain_lbl,
                             "pair": pair_lbl,
@@ -1815,6 +2021,7 @@ def get_coin_onchain_quotes(
                 "platform": "Binance Alpha",
                 "is_alpha": True,
                 "is_realtime": True,
+                "cex_verified": True,
                 "updated_at_ms": fetched_ms,
                 "chain": chain_lbl,
                 "pair": f"{sym_u}/USDT" + (f" ({alpha_id})" if alpha_id else ""),
@@ -1846,39 +2053,68 @@ def get_coin_onchain_quotes(
     top_dex = sorted(best_by_key.values(), key=lambda x: -(x["vol_24h_usd"] * 0.7 + x["liquidity_usd"] * 1.3))[:8]
     rows.extend(top_dex)
 
-    # 3. Fallback from chain_meta (Binance Web3 / GeckoTerminal) for any chain missing from DexScreener
+    # 3. Strictly gated fallback from chain_meta (Binance Web3 / GeckoTerminal) — NEVER admit dust/zombie/honeypot pools!
     covered_chains = {r["chain"].lower() for r in rows if not r.get("is_alpha")}
     for c in cm_chains:
+        if c.get("deprecated") or c.get("is_native_placeholder"):
+            continue
         c_px = _f(c.get("chain_price"))
-        c_lbl = _CHAIN_PRETTY_NAMES.get(str(c.get("chain_id") or "").lower(), str(c.get("label") or c.get("chain_id") or ""))
-        if c_px > 0 and c_lbl.lower() not in covered_chains:
-            if fair_px <= 0 or (0.05 <= (c_px / fair_px) <= 20.0):
-                c_vol = _f(c.get("chain_vol_24h"))
-                rows.append(
-                    {
-                        "platform_id": "web3_agg",
-                        "platform": str(c.get("supply_source") or "链上 DEX 聚合"),
-                        "is_alpha": False,
-                        "is_realtime": False,
-                        "updated_at_ms": fetched_ms,
-                        "chain": c_lbl,
-                        "pair": f"{sym_u}/USD",
-                        "price": c_px,
-                        "chg_24h_pct": None,
-                        "vol_24h_usd": round(c_vol, 2),
-                        "vol_24h_coin": round(c_vol / c_px, 2) if (c_vol > 0 and c_px > 0) else 0.0,
-                        "liquidity_usd": round(_f(c.get("chain_liquidity")), 2),
-                        "base_reserve": 0.0,
-                        "quote_reserve": 0.0,
-                        "bn_holding_pct": round(_f(c.get("chain_bn_holding_pct")), 2) if _f(c.get("chain_bn_holding_pct")) > 0 else None,
-                        "bn_unique_holders": int(_f(c.get("chain_bn_unique_holders"))),
-                        "top10_holders_pct": round(_f(c.get("chain_top10_holders_pct")), 2) if _f(c.get("chain_top10_holders_pct")) > 0 else None,
-                        "holders": int(_f(c.get("chain_holders"))),
-                        "contract": str(c.get("contract") or ""),
-                        "url": str(c.get("explorer_url") or ""),
-                        "vs_perp_bps": round((fair_px - c_px) / c_px * 10000.0, 1) if (fair_px > 0 and c_px > 0 and _f(c.get("chain_liquidity")) >= 10_000.0) else None,
-                    }
-                )
+        c_liq = _f(c.get("chain_liquidity"))
+        c_vol = _f(c.get("chain_vol_24h"))
+        c_holders = int(_f(c.get("chain_holders")))
+        cid_l = _norm_chain_id_key(str(c.get("chain_id") or ""))
+        c_addr = str(c.get("contract") or "").strip()
+        c_addr_l = _norm_contract_addr(c_addr).lower()
+        c_lbl = _CHAIN_PRETTY_NAMES.get(cid_l, str(c.get("label") or c.get("chain_id") or ""))
+        if c_px <= 0 or c_lbl.lower() in covered_chains:
+            continue
+        if fair_px > 0 and not (0.50 <= (c_px / fair_px) <= 2.00):
+            continue
+        is_verified = bool(
+            c.get("cex_verified")
+            or (c_addr_l and c_addr_l in cex_verified_addrs)
+            or (c_addr_l and c_addr_l in (cex_official_by_chain.get(cid_l) or set()))
+        )
+        if is_verified:
+            # Even for CEX-verified official contracts, require real active pool liquidity/volume (blocks $14-$853 dust pools!)
+            if c_liq < 10_000.0 or c_vol < 1_000.0:
+                continue
+        else:
+            # Unverified chain (not in CEX official D/W catalog, e.g. SOPH Arbitrum/Polygon, BTW Eth, ZETA/LUMIA BSC):
+            # Require substantial real liquidity, real trading volume, non-zero holders, AND clean Web3 security audit
+            min_liq = 50_000.0 if has_cex_official else 15_000.0
+            min_vol = 10_000.0 if has_cex_official else 2_000.0
+            min_hld = 100 if has_cex_official else 50
+            if c_liq < min_liq or c_vol < min_vol or (c_holders < min_hld and c_liq < 200_000.0):
+                continue
+            if _check_web3_token_security(cid_l, c_addr).get("is_risky"):
+                continue
+        rows.append(
+            {
+                "platform_id": "web3_agg",
+                "platform": str(c.get("supply_source") or "链上 DEX 聚合"),
+                "is_alpha": False,
+                "is_realtime": False,
+                "cex_verified": is_verified,
+                "updated_at_ms": fetched_ms,
+                "chain": c_lbl,
+                "pair": f"{sym_u}/USD",
+                "price": c_px,
+                "chg_24h_pct": None,
+                "vol_24h_usd": round(c_vol, 2),
+                "vol_24h_coin": round(c_vol / c_px, 2) if (c_vol > 0 and c_px > 0) else 0.0,
+                "liquidity_usd": round(c_liq, 2),
+                "base_reserve": 0.0,
+                "quote_reserve": 0.0,
+                "bn_holding_pct": round(_f(c.get("chain_bn_holding_pct")), 2) if _f(c.get("chain_bn_holding_pct")) > 0 else None,
+                "bn_unique_holders": int(_f(c.get("chain_bn_unique_holders"))),
+                "top10_holders_pct": round(_f(c.get("chain_top10_holders_pct")), 2) if _f(c.get("chain_top10_holders_pct")) > 0 else None,
+                "holders": c_holders,
+                "contract": c_addr,
+                "url": str(c.get("explorer_url") or ""),
+                "vs_perp_bps": round((fair_px - c_px) / c_px * 10000.0, 1) if (fair_px > 0 and c_px > 0 and c_liq >= 10_000.0) else None,
+            }
+        )
 
     rows.sort(key=lambda x: (0 if x.get("is_alpha") else 1, -x["vol_24h_usd"], -x["liquidity_usd"]))
     _ONCHAIN_QUOTES_CACHE.set(sym_u, rows, ttl=8.0, ts=now)
@@ -4242,9 +4478,12 @@ def _resolve_effective_supply(
 
     excl = set(ov.get("excluded_chains") or [])
 
-    # The 2026-12-04 on-chain review found bridge inventory and unclassified major holders
-    # for EVAA, so auto mode stays explicitly unverified unless the user adopts a source/override.
+    # 2026-12-08: Default EVAA to CMC/Binance (~17.85M) circulating caliber with an explicit note
+    # (multi-chain bridge inventory & unclassified major holders exist; CG/total supply differ).
     if sym == "EVAA" and pref == "auto" and not excl:
+        evaa_c = cmc_c or bn_c or issuer_c
+        if evaa_c > 0:
+            return evaa_c, "CMC/Binance(跨链库存未核查)"
         return 0.0, "无数据（跨链实际流通未核实）"
 
     adopted_c = _f(ov.get("adopted_circ_supply"))

@@ -3363,7 +3363,7 @@
         <span class="pt-item"><span class="pt-k">链上 24h 总量</span><span class="pt-v">${fmtU(totOcVol)}</span></span>
         ${ocTimeStr ? `<span class="pt-item"><span class="pt-k">报价同步</span><span class="pt-v c-up" style="font-size:12px;">● 实时 ${ocTimeStr}</span></span>` : ''}
       ` : `
-        <span class="pt-item"><span class="pt-k">链上覆盖</span><span class="pt-v">${d.is_stock_rwa ? '美股/Pre-IPO 合成合约（仅部分 Solana 映射池有报价）' : '暂无 Binance Alpha 或主流链上 DEX 池报价'}</span></span>
+        <span class="pt-item"><span class="pt-k">链上覆盖</span><span class="pt-v">${d.is_stock_rwa ? '美股/Pre-IPO 合成合约（仅部分 Solana 映射池有报价）' : '暂无通过官方合约核验且具真实流动性（TVL≥$1万 · 24h量≥$1千）的主流 DEX 池（已自动屏蔽未核验/尘埃/疑似貔貅池）'}</span></span>
       `;
       const DEX_COLORS = {
         binance_alpha: '#f59e0b', pancakeswap: '#06b6d4', uniswap: '#ec4899',
@@ -3405,7 +3405,7 @@
           <tr>
             <td class="col-idx" data-label="序号">${idx + 1}</td>
             <th scope="row">
-              <span style="color:${dotColor}">●</span> ${esc(o.platform)}${o.is_alpha ? ' <span class="badge warn">Alpha</span>' : ''}${o.is_realtime === false ? ' <span class="badge" title="来自链上聚合缓存参考价">参考</span>' : ''}${linkHtml}
+              <span style="color:${dotColor}">●</span> ${esc(o.platform)}${o.is_alpha ? ' <span class="badge warn">Alpha</span>' : ''}${o.cex_verified && !o.is_alpha ? ' <span class="badge ok" title="合约地址已与主流交易所官方充提目录核对一致">官方合约</span>' : ''}${o.is_realtime === false ? ' <span class="badge" title="来自链上聚合缓存参考价">参考</span>' : ''}${linkHtml}
               ${holderSub ? `<small class="oi-method">${holderSub}</small>` : ''}
             </th>
             <td data-label="所在链 / 交易对">
